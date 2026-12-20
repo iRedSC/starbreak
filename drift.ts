@@ -36,7 +36,8 @@ function boulder(radius: number, random: () => number) {
 export class Drift {
   private rocks: Rock[]
 
-  constructor(scene: THREE.Scene, obstacles: Obstacles, private random: () => number) {
+  /** `keepClear` is a region no pass may cross, such as the freighter. */
+  constructor(scene: THREE.Scene, obstacles: Obstacles, private random: () => number, private keepClear: THREE.Sphere) {
     const material = new THREE.MeshLambertMaterial({ color: 0x544b63, flatShading: true })
     this.rocks = [34, 48, 26].map((radius, index) => {
       const mesh = new THREE.Mesh(boulder(radius, random), material)
@@ -53,8 +54,14 @@ export class Drift {
 
   private launch(rock: Rock) {
     const random = this.random
-    const through = new Vector3(random() - .5, (random() - .5) * .4, random() - .5).multiplyScalar(420).add(arena)
-    const heading = new Vector3(random() - .5, (random() - .5) * .35, random() - .5).normalize()
+    const through = new Vector3(), heading = new Vector3(), gap = new Vector3()
+    const clearance = this.keepClear.radius + rock.sphere.radius + 20
+    do {
+      through.set(random() - .5, (random() - .5) * .4, random() - .5).multiplyScalar(820).add(arena)
+      heading.set(random() - .5, (random() - .5) * .35, random() - .5).normalize()
+      gap.subVectors(this.keepClear.center, through)
+      gap.addScaledVector(heading, -gap.dot(heading))
+    } while (gap.length() < clearance)
     rock.velocity.copy(heading).multiplyScalar(22 + random() * 12)
     rock.spin.set(random() - .5, random() - .5, random() - .5).multiplyScalar(.35)
     rock.mesh.position.copy(through).addScaledVector(heading, -edge)

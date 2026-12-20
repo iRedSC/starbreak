@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { glow, Hull } from './models'
 import { Drift } from './drift'
+import { freighter } from './freighter'
 
 const { Vector3, Matrix4, Quaternion, MathUtils } = THREE
 /** The fight happens around this point; swarm routes and orb beacons are laid out in its frame. */
@@ -106,7 +107,7 @@ function space(scene: THREE.Scene, random: () => number) {
   return sky
 }
 
-function plateMetal() {
+export function plateMetal() {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 256
   const context = canvas.getContext('2d')!
@@ -239,6 +240,33 @@ function buildStation(scene: THREE.Scene, random: () => number) {
   scene.add(group)
 }
 
+/** The freighter you defend, broadside to the spawn with its hangar side facing you; the swarm loops around it. */
+const hauler = new Matrix4().compose(arena, new Quaternion().setFromRotationMatrix(tilt.clone().multiply(new Matrix4().makeRotationY(-Math.PI / 2))), new Vector3(1, 1, 1))
+/** Freighters parked around the distant station, relative to its center. */
+const parked: { offset: [number, number, number], heading: number, size: number }[] = [
+  { offset: [-1650, 260, 420], heading: .5, size: 1.5 },
+  { offset: [1100, -380, 900], heading: -1.1, size: 1.3 },
+  { offset: [-300, 900, -600], heading: 2.2, size: 1.7 },
+]
+
+function buildFreighters(scene: THREE.Scene, obstacles: Obstacles) {
+  const { model, colliders } = freighter()
+  model.applyMatrix4(hauler)
+  scene.add(model)
+  for (const { center, size } of colliders) obstacles.box(hauler.clone().multiply(new Matrix4().makeTranslation(...center)), ...size)
+  const station = new Vector3().setFromMatrixPosition(stationFrame)
+  for (const { offset, heading, size } of parked) {
+    const copy = freighter().model
+    copy.position.copy(station).add(new Vector3(...offset))
+    copy.rotation.set(.1, heading, -.15)
+    copy.scale.setScalar(size)
+    copy.traverse(child => {
+      if (child instanceof THREE.Mesh || child instanceof THREE.Sprite) child.material.fog = false
+    })
+    scene.add(copy)
+  }
+}
+
 /** Level 1: holding the approach lane, with the station looming ahead. */
 export function approach(scene: THREE.Scene) {
   MathUtils.seededRandom(814)
@@ -252,6 +280,7 @@ export function approach(scene: THREE.Scene) {
   rim.position.set(2, 1, -5)
   scene.add(sun, rim, new THREE.HemisphereLight(0xc8deff, 0x655b97, 1.42))
   buildStation(scene, random)
+  buildFreighters(scene, obstacles)
   const belt = new Hull()
   const stone = (center: THREE.Vector3, radius: number) => {
     const rock = new THREE.IcosahedronGeometry(radius, radius > 8 ? 1 : 0)
@@ -275,6 +304,6 @@ export function approach(scene: THREE.Scene) {
     if (center.distanceTo(arena) > 190 * arenaScale) stone(center, 1.2 + random() ** 5 * 24)
   }
   scene.add(belt.build())
-  const drift = new Drift(scene, obstacles, random)
+  const drift = new Drift(scene, obstacles, random, new THREE.Sphere(arena, 235))
   return { sky, obstacles, drift }
 }
