@@ -4,7 +4,14 @@ export type Row = { label: string, detail: string, value: number }
 
 const upgradeBonus: Record<Upgrade, { detail: string, value: number }> = {
   A: { detail: 'Rapid fire', value: 1500 },
+  B: { detail: 'Spread shot', value: 1500 },
+  C: { detail: 'Big bullets', value: 1500 },
   AA: { detail: 'Laser', value: 4000 },
+  AB: { detail: 'Rapid spread', value: 4000 },
+  AC: { detail: 'Rapid heavy', value: 4000 },
+  BB: { detail: 'Wide spread', value: 4000 },
+  BC: { detail: 'Heavy spread', value: 4000 },
+  CC: { detail: 'Siege gun', value: 4000 },
 }
 
 /** What a cleared level pays out. Rows that cannot apply are left off rather than shown as zero. */

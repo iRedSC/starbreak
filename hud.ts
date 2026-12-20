@@ -87,8 +87,8 @@ function lifeShips(pilot: Flight) {
     const ship = ships[index]
     ship.classList.toggle('on', slot.state === 'full')
     ship.classList.toggle('taken', slot.state === 'taken')
-    const tier = slot.state === 'taken' ? '0' : String(slot.tier)
-    if (ship.dataset.tier !== tier) ship.dataset.tier = tier
+    const tone = slot.state === 'taken' ? '' : slot.tone ?? ''
+    if (ship.dataset.tone !== tone) ship.dataset.tone = tone
   })
   if (pilot === lastPilot && lives === lastLives) return
   if (pilot === lastPilot) {

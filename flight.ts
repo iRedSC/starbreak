@@ -28,7 +28,7 @@ const jumpSpeed = 1500
 const origin = new Vector3(), up = new Vector3(0, 1, 0)
 const jumpHeading = stationBearing.clone().add(new Vector3(0, .5, 0)).normalize()
 const jumpLook = new Matrix4(), jumpTurn = new Quaternion()
-const upgrades = ['A', 'AA'] as const satisfies readonly Upgrade[]
+const upgrades = ['A', 'B', 'C', 'AA', 'AB', 'AC', 'BB', 'BC', 'CC'] as const satisfies readonly Upgrade[]
 const cannons = [new Vector3(-4.4, 0, -.2), new Vector3(4.4, 0, -.2)]
 
 class Wake {
@@ -157,7 +157,7 @@ export class Flight {
   readonly velocity = new Vector3()
   readonly rotation = new Quaternion()
   readonly forward = new Vector3(0, 0, -1)
-  readonly camera = new PerspectiveCamera(64, 1, .16, 40000)
+  readonly camera = new PerspectiveCamera(64, 1, .16, 60000)
   readonly cameraArm = new Vector3()
   private bank = 0
   private pitch = 0
@@ -203,7 +203,7 @@ export class Flight {
       this.model.ship.add(model)
       return { model, muzzles: muzzles.map(point => new Vector3(...point)) }
     }
-    this.kits = { A: kit('A'), AA: kit('AA') }
+    this.kits = Object.fromEntries(upgrades.map(name => [name, kit(name)])) as Flight['kits']
     this.wakes = [-1, 1].map(side => new Wake(scene, side))
     scene.add(this.model.ship, this.rebounds)
     this.follow(0, 0)

@@ -13,10 +13,11 @@ import {
   Vector3,
 } from 'three'
 import type { Flight } from './flight'
+import type { Kind } from './lives'
 import type { Obstacles } from './orbit'
 import { captive, repairPod } from './models'
 
-export type PickupKind = 'repair' | 'rescue'
+export type PickupKind = 'repair' | 'rescueA' | 'rescueB' | 'rescueC'
 
 type PickupSpec = {
   model: Object3D
@@ -31,6 +32,19 @@ type PickupSpec = {
   size: number
 }
 
+/** A stolen ship set free: it never expires and comes to you from anywhere it can see you. */
+function rescue(kind: Kind, color: number): PickupSpec {
+  return {
+    model: captive,
+    color: new Color(color),
+    available: (pilot) => pilot.lives > 0,
+    collect: (pilot) => pilot.rescue(kind),
+    magnetRange: Infinity,
+    lifetime: Infinity,
+    size: 1,
+  }
+}
+
 const specs: Record<PickupKind, PickupSpec> = {
   repair: {
     model: repairPod,
@@ -41,16 +55,9 @@ const specs: Record<PickupKind, PickupSpec> = {
     lifetime: 15,
     size: 1,
   },
-  /** A stolen ship set free: it never expires and comes to you from anywhere it can see you. */
-  rescue: {
-    model: captive,
-    color: new Color(0xc98bff),
-    available: (pilot) => pilot.lives > 0,
-    collect: (pilot) => pilot.rescue('A'),
-    magnetRange: Infinity,
-    lifetime: Infinity,
-    size: 1,
-  },
+  rescueA: rescue('A', 0xffa733),
+  rescueB: rescue('B', 0xb8ff5a),
+  rescueC: rescue('C', 0xff6fb1),
 }
 
 const blinkWarning = 2.5

@@ -3,7 +3,8 @@ import type { Flight } from './flight'
 import type { Obstacles } from './orbit'
 import type { Raider } from './swarm'
 import type { Sound } from './sound'
-import { captive, glow } from './models'
+import type { Captives } from './captives'
+import { glow } from './models'
 
 const { Vector3 } = THREE
 
@@ -26,10 +27,6 @@ const coneWidth = (distance: number) => coneNeck + coneSpread * distance
 const reach = 560
 const touch = 7
 const sweepStart = 62
-const orbitGap = 14
-const orbitRate = 1.4
-const orbitAcross = new THREE.Vector3(1, 0, 0)
-const orbitOver = new THREE.Vector3(0, .35, 1).normalize()
 
 /** Everything a fly's beam can be doing. Each stage carries only what is true during it. */
 export type Beam =
@@ -39,18 +36,19 @@ export type Beam =
   | { stage: 'pulling', spot: THREE.Vector3, until: number }
   /** The beam is shutting: still visible, shrinking, and harmless. */
   | { stage: 'closing', spot: THREE.Vector3, until: number }
-  | { stage: 'holding', captive: THREE.Object3D }
+  /** It has your ship (see Captives) and will not fire again. */
+  | { stage: 'holding' }
 
 export type Signal =
   /** `sight` is where a new sweep would start, or null when the fly cannot see you. */
   | { type: 'tick', time: number, sight: THREE.Vector3 | null, onTarget: boolean }
-  | { type: 'caught', captive: THREE.Object3D }
+  | { type: 'caught' }
 
 /** The only place a beam changes stage. Catching a ship outside a pull is a bug and throws. */
 export function step(beam: Beam, signal: Signal): Beam {
   if (signal.type === 'caught') {
     if (beam.stage !== 'pulling') throw new Error(`Tractor beam caught a ship while ${beam.stage}`)
-    return { stage: 'holding', captive: signal.captive }
+    return { stage: 'holding' }
   }
   const { time, sight, onTarget } = signal
   switch (beam.stage) {
@@ -86,14 +84,14 @@ type Rig = {
   hum: number
 }
 
-/** Runs every fly's laser sweep, warning, tractor pull, and the ship it carries off. */
+/** Runs every fly's laser sweep, warning, and tractor pull. A ship it catches is handed to Captives. */
 export class Tractor {
   private rigs = new Map<Raider, Rig>()
   private origin = new Vector3()
   private aim = new Vector3()
   private offset = new Vector3()
 
-  constructor(private group: THREE.Group) {}
+  constructor(private group: THREE.Group, private captives: Captives) {}
 
   private adopt(enemy: Raider, time: number) {
     const ray = new THREE.Mesh(shaft, new THREE.MeshBasicMaterial({ color: 0xff3b6b, ...additive }))
@@ -105,18 +103,15 @@ export class Tractor {
     return rig
   }
 
-  /** Call when a fly dies. If it was carrying your ship, the ship is set free and its position returned. */
+  /** Call when a fly dies, to take down its beam. */
   release(enemy: Raider) {
     const rig = this.rigs.get(enemy)
-    if (!rig) return null
+    if (!rig) return
     this.rigs.delete(enemy)
     this.group.remove(rig.ray, rig.tube, rig.mark)
     rig.ray.material.dispose()
     rig.tube.material.dispose()
     rig.mark.material.dispose()
-    if (rig.beam.stage !== 'holding') return null
-    this.group.remove(rig.beam.captive)
-    return rig.beam.captive.position.clone()
   }
 
   dispose() {
@@ -129,10 +124,7 @@ export class Tractor {
       const rig = this.rigs.get(enemy) ?? this.adopt(enemy, time)
       const origin = enemy.emitter(this.origin)
       const before = rig.beam
-      if (before.stage === 'holding') {
-        this.carry(rig, before.captive, enemy, origin, time)
-        continue
-      }
+      if (before.stage === 'holding') continue
       const toPilot = this.offset.subVectors(pilot.position, origin)
       const range = toPilot.length()
       toPilot.normalize()
@@ -170,12 +162,10 @@ export class Tractor {
         const along = this.offset.subVectors(pilot.position, origin).dot(direction)
         const aside = this.offset.addScaledVector(direction, -along).length()
         if (along > 0 && along < length && aside < coneWidth(along) && pilot.steal()) {
-          // Your ship is torn away at full size, from where you were, and swings into orbit around the fly.
-          const ship = captive.clone()
-          ship.position.copy(pilot.position)
-          this.group.add(ship)
+          this.captives.hold(enemy, pilot.position)
           sound.play('capture')
-          rig.beam = step(beam, { type: 'caught', captive: ship })
+          rig.beam = step(beam, { type: 'caught' })
+          rig.ray.visible = false
           rig.tube.visible = rig.mark.visible = false
           enemy.focus = 0
           continue
@@ -185,27 +175,6 @@ export class Tractor {
       this.draw(rig, beam, origin, direction, length, time)
       enemy.focus = beam.stage === 'aiming' || beam.stage === 'closing' ? .4 : 1
     }
-  }
-
-  /** Swings the captured ship around its captor on a tilted orbit, nose along its path, on a thin violet tether. */
-  private carry(rig: Rig, ship: THREE.Object3D, enemy: Raider, origin: THREE.Vector3, time: number) {
-    const angle = time * orbitRate
-    const radius = enemy.radius + orbitGap
-    const place = this.offset.copy(enemy.position)
-      .addScaledVector(orbitAcross, radius * Math.cos(angle))
-      .addScaledVector(orbitOver, radius * Math.sin(angle))
-    // It is hauled in from where it was caught rather than snapping onto the orbit.
-    ship.position.lerp(place, .12)
-    const ahead = this.aim.copy(orbitAcross).multiplyScalar(-Math.sin(angle)).addScaledVector(orbitOver, Math.cos(angle))
-    ship.lookAt(this.aim.copy(ship.position).sub(ahead))
-    ship.rotateZ(-.5)
-    const { ray } = rig
-    ray.visible = true
-    ray.material.color.set(0xb56bff)
-    ray.material.opacity = .45 + .15 * Math.sin(time * 11)
-    ray.position.copy(origin)
-    ray.lookAt(ship.position)
-    ray.scale.set(.3, .3, origin.distanceTo(ship.position))
   }
 
   private draw(rig: Rig, beam: Exclude<Beam, { stage: 'resting' | 'holding' }>, origin: THREE.Vector3, direction: THREE.Vector3, length: number, time: number) {

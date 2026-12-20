@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { glow } from './models'
 import type { Flight } from './flight'
 import type { Obstacles } from './orbit'
-import type { Raider } from './swarm'
+import { captorKind, type Raider } from './swarm'
 import type { Sound } from './sound'
 
 const { Vector3, Mesh, MeshBasicMaterial } = THREE
@@ -120,7 +120,7 @@ export class Barrage {
     let frontIncoming = this.advance(delta, pilot)
     const offset = new Vector3()
     const eligible = (enemy: Raider) => {
-      if (enemy.species === 'fly') return false
+      if (captorKind[enemy.species]) return false
       offset.subVectors(enemy.position, pilot.position)
       if (frontIncoming && offset.dot(pilot.forward) <= 0) return false
       const distance = offset.length()

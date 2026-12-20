@@ -43,9 +43,15 @@ button svg, .reading svg { width: 21px; height: 21px; stroke: currentColor; stro
 .ships { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; gap: 8px; margin: 0 4px; height: 36px; }
 .ship { justify-self: center; width: 100%; max-width: 30px; height: auto; fill: #bddefb32; transform: skew(-9deg); }
 .ship.on { fill: var(--accent); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent), transparent 45%)); }
-/* Lives that belong to an upgrade: amber for the first (rapid fire), cyan for the second (laser). */
-.ship[data-tier="1"] { --accent: #ffa733; stroke: #ffa73388; stroke-width: 1.5; }
-.ship[data-tier="2"] { --accent: #5fefff; stroke: #5fefff88; stroke-width: 1.5; }
+/* Lives that belong to an upgrade take its color: amber rapid fire, lime spread, pink big bullets.
+   When both rescued ships match, the second pair takes the doubled weapon's color (cyan for the laser). */
+.ship[data-tone="A"] { --tone: #ffa733; }
+.ship[data-tone="B"] { --tone: #b8ff5a; }
+.ship[data-tone="C"] { --tone: #ff6fb1; }
+.ship[data-tone="AA"] { --tone: #5fefff; }
+.ship[data-tone="BB"] { --tone: #f1ffc9; }
+.ship[data-tone="CC"] { --tone: #ffd0e4; }
+.ship[data-tone]:not([data-tone=""]) { --accent: var(--tone); stroke: color-mix(in srgb, var(--tone), transparent 45%); stroke-width: 1.5; }
 /* Lives a captor is carrying: a hollow violet outline, since they are gone until you win them back. */
 .ship.taken { fill: none; stroke: #b56bff; stroke-width: 1.5; stroke-dasharray: 3 2.5; opacity: .8; }
 .wave { display: grid; gap: 6px; margin-top: 12px; width: clamp(120px, 14vw, 220px); color: #d8e6ff; font-size: 12px; letter-spacing: .13em; }

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { drillReach, Flight, Input } from './flight'
-import { createSwarm, Raider, Reinforcements } from './swarm'
+import { captorKind, createSwarm, Raider, Reinforcements } from './swarm'
 import { Obstacles } from './orbit'
 import { Sound } from './sound'
 import { Barrage } from './volley'
@@ -8,6 +8,10 @@ import { glow } from './models'
 import { Wreckage } from './wreckage'
 import { Pickups } from './pickups'
 import { Tractor } from './tractor'
+import { Captives } from './captives'
+import { Snares } from './snare'
+import { Lunges } from './lunge'
+import type { Upgrade } from './upgrades'
 import type { Level } from './levels'
 
 const { Vector3 } = THREE
@@ -22,8 +26,27 @@ const slamClear = 70
  */
 const repairShare = [0, .2, .1, .05, .02, 0] as const
 const boltRange = 620
-/** The rapid-fire upgrade shoots this many times faster. */
-const rapidRate = 2.4
+/**
+ * What the cannons fire. `rate` multiplies fire rate, `fan` is how many shots leave at once,
+ * `size` scales the shot and how easily it connects, `damage` is hits per shot, and a
+ * piercing shot carries on through anything it kills.
+ */
+type Gun = { rate: number, fan: number, size: number, damage: number, pierce: boolean }
+const plain: Gun = { rate: 1, fan: 1, size: 1, damage: 1, pierce: false }
+/** Every upgrade but AA is a cannon; mixes combine what their two halves do. AA is the laser. */
+const guns: Record<Exclude<Upgrade, 'AA'>, Gun> = {
+  A: { ...plain, rate: 2.4 },
+  B: { ...plain, fan: 3 },
+  C: { ...plain, rate: .8, size: 2.4, damage: 2 },
+  AB: { ...plain, rate: 1.8, fan: 3 },
+  AC: { ...plain, rate: 1.8, size: 2.4, damage: 2 },
+  BB: { ...plain, fan: 5 },
+  BC: { ...plain, rate: .8, fan: 3, size: 2.4, damage: 2 },
+  CC: { ...plain, rate: .7, size: 3.8, damage: 3, pierce: true },
+}
+/** Radians between neighbouring shots of a fan. */
+const fanStep = .1
+const rescues = { A: 'rescueA', B: 'rescueB', C: 'rescueC' } as const
 /** The laser hits whatever it is touching this often, in seconds. */
 const laserTick = .11
 const lance = new THREE.Group()
@@ -40,7 +63,7 @@ for (const [color, width, opacity] of [[0xffffff, .5, 1], [0x6ff3ff, 1.5, .5], [
   beam.scale.set(width, width, 1)
   lance.add(beam)
 }
-type Shot = { mesh: THREE.Group, path: THREE.Ray, limit: number, traveled: number }
+type Shot = { mesh: THREE.Group, path: THREE.Ray, limit: number, traveled: number, gun: Gun, spent: Set<Raider> }
 
 export class Combat {
   enemies = createSwarm()
@@ -51,7 +74,7 @@ export class Combat {
   get waveCount() { return this.reinforcements.waveCount }
   private finale = 0
   /** The level ends once the last kill has played out and any freed ship has made it back to you. */
-  get cleared() { return this.finale >= .68 && !this.pickups.has('rescue') }
+  get cleared() { return this.finale >= .68 && !Object.values(rescues).some(kind => this.pickups.has(kind)) }
   get time() { return this.elapsed }
   bestChain = 0
   private effects = new Wreckage()
@@ -61,7 +84,10 @@ export class Combat {
   private contact = new Vector3()
   private group = new THREE.Group()
   private barrage = new Barrage(this.group)
-  private tractor = new Tractor(this.group)
+  private captives = new Captives(this.group)
+  private tractor = new Tractor(this.group, this.captives)
+  private snares = new Snares(this.group, this.captives)
+  private lunges = new Lunges(this.captives)
   private repairMeter = 0
   private lance = lance.clone()
   private scorch = glow(this.group, 0x9ff6ff, 15, [0, 0, 0])
@@ -93,6 +119,9 @@ export class Combat {
     this.effects.dispose()
     this.pickups.dispose()
     this.tractor.dispose()
+    this.snares.dispose()
+    this.lunges.dispose()
+    this.captives.dispose()
     for (const enemy of this.enemies) enemy.dispose()
     this.pilot.dispose()
   }
@@ -123,28 +152,34 @@ export class Combat {
     return chosen
   }
 
-  private shoot() {
-    const { camera, forward, model, muzzles } = this.pilot
-    this.shotDelay = (.255 - this.pilot.speedFraction * .063) / (this.pilot.upgrade === 'A' ? rapidRate : 1)
-    this.sound.play('shoot')
-    this.cannon = (this.cannon + 1) % muzzles.length
-    const source = model.ship.localToWorld(muzzles[this.cannon].clone())
+  private shoot(gun: Gun) {
+    const { camera, forward, model, muzzles, rotation } = this.pilot
+    this.shotDelay = (.255 - this.pilot.speedFraction * .063) / gun.rate
+    this.sound.play(gun.size > 1 ? 'heavy' : 'shoot')
     const aim = camera.position.clone().addScaledVector(forward, this.obstacles.distance(camera.position, forward, 240))
-    const mesh = tracer.clone()
-    mesh.position.copy(source)
-    mesh.lookAt(aim)
-    mesh.scale.z = .05
-    const path = new THREE.Ray(source, aim.sub(source).normalize())
-    const limit = this.obstacles.distance(source, path.direction, boltRange)
-    this.group.add(mesh)
-    this.shots.push({ mesh, path, limit, traveled: 0 })
+    const up = new Vector3(0, 1, 0).applyQuaternion(rotation)
+    for (let shot = 0; shot < gun.fan; shot++) {
+      this.cannon = (this.cannon + 1) % muzzles.length
+      const source = model.ship.localToWorld(muzzles[this.cannon].clone())
+      // A fan spreads left and right of where you are aiming; its middle shot goes straight there.
+      const heading = aim.clone().sub(source).normalize().applyAxisAngle(up, (shot - (gun.fan - 1) / 2) * fanStep)
+      const mesh = tracer.clone()
+      mesh.position.copy(source)
+      mesh.lookAt(source.clone().add(heading))
+      mesh.scale.set(gun.size, gun.size, .05)
+      const path = new THREE.Ray(source, heading)
+      const limit = this.obstacles.distance(source, path.direction, boltRange)
+      this.group.add(mesh)
+      this.shots.push({ mesh, path, limit, traveled: 0, gun, spent: new Set() })
+    }
   }
 
   /** The nearest bug a ray touches within `reach`, and how far along the ray that is. */
-  private firstHit(path: THREE.Ray, reach: number) {
+  private firstHit(path: THREE.Ray, reach: number, pad = 0, skip?: ReadonlySet<Raider>) {
     let target: Raider | undefined
     for (const enemy of this.enemies) {
-      this.hitbox.set(enemy.position, enemy.radius * .83)
+      if (skip?.has(enemy)) continue
+      this.hitbox.set(enemy.position, enemy.radius * .83 + pad)
       const inside = this.hitbox.containsPoint(path.origin)
       if (!inside && !path.intersectSphere(this.hitbox, this.contact)) continue
       const entry = inside ? 0 : path.origin.distanceTo(this.contact)
@@ -155,15 +190,19 @@ export class Combat {
     return { target, reach }
   }
 
-  /** One point of damage on a bug at `at`, with everything that should happen when it lands. */
-  private strike(target: Raider, at: THREE.Vector3) {
+  /** `damage` hits on a bug at `at`, with everything that should happen when they land. Returns whether it died. */
+  private strike(target: Raider, at: THREE.Vector3, damage = 1) {
     this.hit = 1
-    if (target.strike()) this.destroy(target, 'laser')
-    else {
-      this.sound.play('hit')
+    for (let hit = 0; hit < damage; hit++) {
+      if (target.strike()) {
+        this.destroy(target, 'laser')
+        return true
+      }
       this.effects.breakWing(target)
-      this.effects.spray(at, 12, .65)
     }
+    this.sound.play('hit')
+    this.effects.spray(at, 12 * damage, .65)
+    return false
   }
 
   /** The AA weapon: a continuous beam that burns whatever it touches for as long as you hold fire. */
@@ -199,17 +238,20 @@ export class Combat {
   private advanceShots(delta: number) {
     for (let index = this.shots.length - 1; index >= 0; index--) {
       const shot = this.shots[index]
-      const { mesh, path, limit } = shot
-      const { target, reach: distance } = this.firstHit(path, Math.min(boltSpeed * delta, limit - shot.traveled))
+      const { mesh, path, limit, gun } = shot
+      const { target, reach: distance } = this.firstHit(path, Math.min(boltSpeed * delta, limit - shot.traveled), (gun.size - 1) * 2.5, shot.spent)
       shot.traveled += distance
       path.origin.addScaledVector(path.direction, distance)
       mesh.position.copy(path.origin)
       mesh.scale.z = Math.min(1, shot.traveled / 12)
       if (!target && shot.traveled < limit) continue
+      if (target) {
+        shot.spent.add(target)
+        // A piercing shot keeps flying through anything it kills, and stops in anything it does not.
+        if (this.strike(target, mesh.position, gun.damage) && gun.pierce && shot.traveled < limit) continue
+      } else if (limit < boltRange) this.effects.spray(mesh.position, 5 * gun.size, .5)
       mesh.removeFromParent()
       this.shots.splice(index, 1)
-      if (target) this.strike(target, mesh.position)
-      else if (limit < boltRange) this.effects.spray(mesh.position, 5, .5)
     }
   }
 
@@ -226,8 +268,12 @@ export class Combat {
     this.effects.explode(target, this.pilot.camera.quaternion, drilled)
     target.dispose()
     this.enemies.splice(this.enemies.indexOf(target), 1)
-    const freed = this.tractor.release(target)
-    if (freed) this.pickups.drop('rescue', freed)
+    this.tractor.release(target)
+    this.snares.release(target)
+    this.lunges.release(target)
+    const freed = this.captives.release(target)
+    const kind = captorKind[target.species]
+    if (freed && kind) this.pickups.drop(rescues[kind], freed)
     this.repairMeter += repairShare[this.pilot.lives]
     if (this.repairMeter >= 1) {
       this.repairMeter -= 1
@@ -299,12 +345,15 @@ export class Combat {
     }
     this.barrage.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, this.reinforcements.pressure)
     this.tractor.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound)
+    this.snares.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound)
+    this.lunges.update(this.elapsed, this.enemies, this.pilot, this.obstacles, this.sound)
+    this.captives.update(this.elapsed)
     this.drillTarget = this.checkDrill()
     this.shotDelay -= delta
     const firing = this.pilot.lives > 0 && !this.pilot.drilling && (input.fire || input.held('KeyJ'))
-    const laser = this.pilot.upgrade === 'AA'
-    this.beam(firing && laser, delta)
-    if (firing && !laser && this.shotDelay <= 0) this.shoot()
+    const { upgrade } = this.pilot
+    this.beam(firing && upgrade === 'AA', delta)
+    if (firing && upgrade !== 'AA' && this.shotDelay <= 0) this.shoot(upgrade ? guns[upgrade] : plain)
     this.pickups.update(this.pilot, this.obstacles, delta)
     this.effects.update(delta)
   }

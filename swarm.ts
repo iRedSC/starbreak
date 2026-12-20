@@ -1,18 +1,29 @@
 import { MathUtils, Quaternion, Vector3 } from 'three'
-import { flyEmitter, glow, swarm, warpTrail } from './models'
+import { flyEmitter, glow, swarm, warpTrail, weaverEmitter } from './models'
+import type { Kind } from './lives'
 import { Detour } from './detour'
 import { hauler, type Obstacles } from './orbit'
 import { drillSpeed, type Flight } from './flight'
 
 export type Species = keyof typeof swarm
-const size = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4 }
-const durability = { wasp: 1, moth: 2, beetle: 3, fly: 5 } as const
+const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 5 }
+const durability: Record<Species, Integrity> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 5 }
+/** Body radius in model units, before scaling. */
+const girth: Record<Species, number> = { wasp: 5.1, moth: 5.1, beetle: 4.2, fly: 4.6, weaver: 4.3, mantis: 4.2 }
+/** Bugs that steal your ship instead of shooting it, and the upgrade their rescued ship gives. */
+export const captorKind: Partial<Record<Species, Kind>> = { fly: 'A', weaver: 'B', mantis: 'C' }
+/** Where a captor's attack leaves its body, in model space. */
+const emitters: Partial<Record<Species, [number, number, number]>> = { fly: flyEmitter, weaver: weaverEmitter }
 type Integrity = 0 | 1 | 2 | 3 | 4 | 5
 /** Bugs that hold a distance from you instead of flying a route. `range` is that distance; speeds are in m/s. */
 const hover = {
   beetle: { range: 184, sway: 18, close: 95, retreat: 52, drift: 1, turn: 2.4, pace: 95 },
   fly: { range: 235, sway: 20, close: 46, retreat: 30, drift: .45, turn: 1.4, pace: 46 },
+  weaver: { range: 215, sway: 22, close: 60, retreat: 40, drift: .7, turn: 1.8, pace: 60 },
+  mantis: { range: 150, sway: 30, close: 90, retreat: 55, drift: 1.6, turn: 2.6, pace: 90 },
 } as const
+type Hoverer = keyof typeof hover
+export const hovers = (species: Species): species is Hoverer => species in hover
 const transitTime = .94
 type Transit = { trail: typeof warpTrail, axis: Quaternion, offset: Vector3, landing: number }
 const tau = Math.PI * 2
@@ -26,7 +37,7 @@ const onHauler = (x: number, y: number, z: number) => new Vector3(x, y, z).apply
 
 /** Opening formation perched in a line above the spine, silhouetted against the sky. */
 const formation: [Species, number, number, number, -1 | 1][] = [
-  ['wasp', 34, 120, -60, 1], ['beetle', 40, 112, 95, 1],
+  ['wasp', 34, 128, -60, 1], ['beetle', 40, 112, 95, 1],
   ['moth', 14, 148, -150, -1], ['wasp', 34, 138, 25, -1],
   ['moth', 14, 152, 150, 1], ['beetle', 44, 108, -155, -1],
 ]
@@ -133,6 +144,10 @@ export class Raider {
   private readonly goal = new Vector3()
   /** How committed an attack that isn't a shot is, 0 to 1. Set from outside, for example by a tractor beam. */
   focus = 0
+  /** A committed straight-line charge, set from outside (a mantis lunge). While set, it overrides all steering. */
+  dash: Vector3 | null = null
+  /** Whether it ran into something solid on its last move. */
+  bumped = false
   private shedDelay = 0
   private transit: Transit | null = null
   private braced = false
@@ -148,7 +163,7 @@ export class Raider {
     this.jaws = this.body.children.filter(part => part.name === 'jaw')
     this.charge = glow(this.body, 0xff7624, 12, [0, -.63, 3.94], 0)
     this.scale = size[species] * (run ? 1.08 : 1)
-    this.radius = this.scale * (species === 'beetle' ? 4.2 : species === 'fly' ? 4.6 : 5.1)
+    this.radius = this.scale * girth[species]
     this.position = this.body.position.copy(start)
     this.start = start
     this.readyAt = index * .01
@@ -166,10 +181,12 @@ export class Raider {
 
   get arriving() { return this.transit !== null }
 
-  /** World position of the fly's beam emitter. */
+  /** World position its attack leaves from: a captor's emitter, or its center. */
   emitter(out: Vector3) {
+    const point = emitters[this.species]
+    if (!point) return out.copy(this.position)
     this.body.updateWorldMatrix(true, false)
-    return this.body.localToWorld(out.set(...flyEmitter))
+    return this.body.localToWorld(out.set(...point))
   }
 
   pose(time: number, eye: Vector3, charging = 0) {
@@ -194,6 +211,23 @@ export class Raider {
         fin.rotation.y = fold * fin.scale.x
         fin.rotation.z = (.12 * stroke + .16 * charging) * fin.scale.x
       }
+    } else if (this.species === 'weaver') {
+      // Rears back and curls its legs in as it winds up to throw.
+      this.braced = charging > 0
+      this.body.rotateZ(bank * .25)
+      this.body.rotateX(-charging * .35)
+      this.fins.forEach((fin, leg) => fin.rotation.z = (Math.sin(time * 2.3 + this.index + leg * .8) * .15 + charging * .45) * fin.scale.x)
+      for (const jaw of this.jaws) jaw.rotation.z = (.1 + charging * .6) * jaw.scale.x
+    } else if (this.species === 'mantis') {
+      // Holds still with arms flung wide as the warning, then keeps them wide and flares its wings through the lunge.
+      const lunging = this.dash ? 1 : 0
+      this.braced = charging > 0 && !lunging
+      this.body.rotateZ(bank * .3)
+      for (const fin of this.fins) {
+        fin.rotation.y = (.25 + .75 * lunging) * fin.scale.x
+        fin.rotation.z = Math.sin(time * 38 + this.index) * .12 * fin.scale.x
+      }
+      for (const jaw of this.jaws) jaw.rotation.z = (.1 + .8 * Math.max(charging, lunging)) * jaw.scale.x
     } else if (this.species === 'fly') {
       this.braced = charging >= 1
       this.body.rotateZ(bank * .3 + Math.sin(time * 2.1 + this.index) * .07)
@@ -267,7 +301,7 @@ export class Raider {
     if (this.run) {
       goal = this.run.steer(position, pilot, velocity, obstacles, delta, this.goal)
       pace = this.run.pace
-    } else if (this.species === 'beetle' || this.species === 'fly') {
+    } else if (hovers(this.species)) {
       const { range, sway, close, retreat, drift, turn } = hover[this.species]
       const phase = time * tau / phrase + (this.side < 0 ? Math.PI : 0)
       const radius = range + sway * Math.sin(phase)
@@ -283,6 +317,10 @@ export class Raider {
       // These hunt for a line of sight, so hiding behind the hull makes them come around it.
       goal = this.braced ? null : this.goal.copy(pilot.position)
       pace = hover[this.species].pace
+      if (this.dash) {
+        velocity.copy(this.dash)
+        goal = null
+      }
     } else {
       pace = this.species === 'wasp' ? 164 : 110
       formationOffset(time, this.species, this.side, offset)
@@ -292,7 +330,8 @@ export class Raider {
     const contact = this.radius * .72
     if (goal) this.detour.steer(position, goal, velocity, pace, contact, obstacles, delta)
     position.addScaledVector(velocity, delta)
-    if (obstacles.repel(position, velocity, contact) < contact) this.run?.abort()
+    this.bumped = obstacles.repel(position, velocity, contact) < contact
+    if (this.bumped) this.run?.abort()
     const right = offset.subVectors(pilot.position, position)
     right.set(right.z, 0, -right.x).normalize()
     this.bank = MathUtils.damp(this.bank, MathUtils.clamp(-velocity.dot(right) * .008, -.83, .83), 6, delta)
@@ -339,7 +378,7 @@ export class Reinforcements {
     // Wasps lap the whole hull; moths sweep back and forth along the near face, one half each.
     const glide = species !== 'wasp'
     const run = new StationRun(glide ? direction * .45 : direction > 0 ? 2.61 : 4.28, direction, glide ? 'glide' : 'dive')
-    const enemy = new Raider(species, this.openingSize + this.launched++, run.start(), this.member % 2 ? -1 : 1, species === 'beetle' || species === 'fly' ? undefined : run)
+    const enemy = new Raider(species, this.openingSize + this.launched++, run.start(), this.member % 2 ? -1 : 1, hovers(species) ? undefined : run)
     // Streak in past whichever end of the freighter is nearer, rising away from it, so nothing arrives through the hull.
     const spread = (this.member % 3 - 1) * .19
     enemy.beamIn(time, new Vector3(.2 + spread * .5, .3 + spread, -direction).normalize().applyQuaternion(haulerTurn))

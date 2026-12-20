@@ -1,7 +1,7 @@
 import type { Upgrade } from './upgrades'
 
-/** The captor types whose rescued ships upgrade yours. */
-export type Kind = 'A'
+/** The captor types whose rescued ships upgrade yours: A rapid fire, B spread shot, C big bullets. */
+export type Kind = 'A' | 'B' | 'C'
 export type Lives = 0 | 1 | 2 | 3 | 4 | 5
 /** Lives currently carried off by captors. They are gone, not empty: nothing but a rescue brings them back. */
 type Taken = 0 | 2 | 4
@@ -10,8 +10,10 @@ type Pair = { kind: Kind, floor: Lives }
 
 export type LifeState = { readonly lives: Lives, readonly taken: Taken, readonly pairs: readonly Pair[] }
 export type LifeEvent = { type: 'hit' } | { type: 'capture' } | { type: 'rescue', kind: Kind } | { type: 'repair' }
-/** One pip of the life meter. `tier` says whose life it is: 0 plain, 1 the first upgrade's, 2 the second's. */
-export type Slot = { state: 'taken' } | { state: 'full' | 'empty', tier: 0 | 1 | 2 }
+/** What an upgrade's lives are colored by: its kind, or the doubled kind when both rescued ships match. */
+export type Tone = Kind | 'AA' | 'BB' | 'CC'
+/** One pip of the life meter. `tone` says which upgrade this life belongs to, or null for a plain life. */
+export type Slot = { state: 'taken' } | { state: 'full' | 'empty', tone: Tone | null }
 
 export const maxLives = 5
 export const fresh: LifeState = { lives: maxLives, taken: 0, pairs: [] }
@@ -51,11 +53,17 @@ export function canRepair(state: LifeState) {
   return state.lives > 0 && state.lives < maxLives - state.taken
 }
 
-const mixes: Record<string, Upgrade> = { A: 'A', AA: 'AA' }
+const mixes: Record<Kind, Record<Kind, Upgrade>> = {
+  A: { A: 'AA', B: 'AB', C: 'AC' },
+  B: { A: 'AB', B: 'BB', C: 'BC' },
+  C: { A: 'AC', B: 'BC', C: 'CC' },
+}
 
 /** The upgrade your ship has right now, from the rescued pairs that still hold. */
 export function upgradeOf(state: LifeState): Upgrade | null {
-  return mixes[holding(state.pairs, state.lives).map(pair => pair.kind).sort().join('')] ?? null
+  const [first, second] = holding(state.pairs, state.lives)
+  if (!first) return null
+  return second ? mixes[first.kind][second.kind] : first.kind
 }
 
 /** The life meter, first life to last. */
@@ -63,10 +71,12 @@ export function slots(state: LifeState): Slot[] {
   return Array.from({ length: maxLives }, (_, index): Slot => {
     const count = lives(index + 1)
     if (count > maxLives - state.taken) return { state: 'taken' }
-    let tier: 0 | 1 | 2 = 0
+    let tone: Tone | null = null
     state.pairs.forEach((pair, index) => {
-      if (pair.floor < count && count <= pair.floor + 2) tier = index ? 2 : 1
+      if (pair.floor >= count || count > pair.floor + 2) return
+      // The second of two matching ships gets the doubled tone, since together they make a different weapon.
+      tone = index && state.pairs[0].kind === pair.kind ? `${pair.kind}${pair.kind}` as Tone : pair.kind
     })
-    return { state: count <= state.lives ? 'full' : 'empty', tier }
+    return { state: count <= state.lives ? 'full' : 'empty', tone }
   })
 }

@@ -14,7 +14,7 @@ export const relayRadius = 7.5 * arenaScale
 export const relayNormal = new Vector3(0, 0, 1).transformDirection(arenaFrame)
 /** Level 1 approach: the station looks the same size as before, but is six times bigger and six times farther. */
 const stationScale = arenaScale * 6
-const planetRange = 15000
+const planetRange = 34000
 /** Everything out by the station is pushed this many times farther and made this many times bigger, which looks identical but keeps it behind anything you can reach. */
 const farPush = 2
 /** Unit direction from the start point to the station. */

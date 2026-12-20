@@ -491,11 +491,130 @@ function fly() {
   return insect
 }
 
+/** Where the weaver's snares leave its body, in its own model space. */
+export const weaverEmitter: Point = [0, -.63, 3.5]
+
+function weaver() {
+  const ash = 0x393542, chalk = 0xebe2c7, lime = 0xb8ff5a
+  const body = new Hull()
+  body.geometry(shellShape, ash, shellAt(2.24, 2.15, 2.19, [0, .99, -1.02]))
+  body.geometry(shellShape, ink, shellAt(1.54, 1.22, 1.61, [0, -.15, 1.26]))
+  body.geometry(shellShape, ash, shellAt(1.31, .92, .93, [0, .12, 2.03]))
+  body.cylinder(ink, [0, -.63, 2.89], .55, .8, false, 8, .39)
+  body.cylinder(lime, [0, -.63, 3.29], .44, .1, true)
+  body.cylinder(ash, [0, -.63, 3.35], .32, .1)
+  body.cylinder(0xf4ffd5, [0, -.63, 3.45], .2, .1, true)
+  for (const side of [-1, 1]) {
+    body.frame.makeScale(side, 1, 1)
+    body.face(chalk, [[.12, 2.82, .21], [.83, 2.86, -.22], [1.8, 2.03, .04], [2.06, 1.04, .02], [1.31, 1.79, .76]], .46)
+    body.face(ink, [[0, 2.81, .24], [.86, 2.29, .67], [1.37, 1.19, .89], [0, .68, 1.24]], .53)
+    for (const [height, depth, width] of [[2.38, .77, .68], [1.83, 1.06, 1.02], [1.28, 1.23, .79]]) {
+      body.face(lime, [[0, height, depth], [width, height + .27, depth - .15], [width * .65, height, depth], [0, height - .29, depth + .12]], .25, true)
+    }
+    for (const [offset, height, depth, radius] of [[.33, .16, 2.89, .28], [.83, .27, 2.64, .18], [.55, .63, 2.61, .15], [1.12, -.07, 2.4, .12]]) {
+      body.geometry(shellShape, ink, shellAt(radius * 1.42, radius * 1.42, radius, [offset, height, depth]))
+      body.geometry(shellShape, lime, shellAt(radius, radius, radius, [offset, height, depth + radius * .54]), true)
+    }
+  }
+  const insect = body.build()
+  const legs: [Point, Point, Point, Point][] = [
+    [[.99, .41, .51], [1.89, 3.88, -1.42], [3.61, 4.65, -.48], [4.21, 2.86, .51]],
+    [[1.17, .19, .98], [3.34, 2.43, -.49], [5.28, 1.34, .34], [5.59, -.37, 1.09]],
+    [[1.22, -.29, 1.35], [3.57, .06, .31], [4.85, -2.13, .86], [4.34, -3.62, 1.45]],
+    [[.98, -.66, 1.76], [2.13, -1.21, 1.02], [2.71, -3.73, 1.58], [1.62, -4.87, 1.96]],
+  ]
+  for (const [socket, knee, ankle, claw] of legs) {
+    const leg = new Hull()
+    const band = new Vector3(...knee).multiplyScalar(.68).toArray()
+    const cuff = new Vector3(...knee).lerp(new Vector3(...ankle), .31).toArray()
+    spine(leg, ash, [0, 0, 0], band, .38, .24)
+    spine(leg, chalk, band, knee, .25, .19)
+    leg.geometry(shellShape, ink, shellAt(.29, .29, .29, knee))
+    leg.geometry(shellShape, lime, shellAt(.16, .16, .12, [knee[0], knee[1], knee[2] + .23]), true)
+    spine(leg, ink, knee, cuff, .23, .19)
+    spine(leg, chalk, cuff, ankle, .2, .11)
+    spine(leg, ash, ankle, claw, .16, .006)
+    for (const fraction of [.36, .59, .82]) {
+      const barb = new Vector3(...knee).lerp(new Vector3(...ankle), fraction)
+      spine(leg, ink, barb.toArray(), [barb.x + .35, barb.y + .29, barb.z + .12], .09, .005)
+    }
+    paired(insect, leg, 'fin', socket)
+  }
+  const fang = new Hull()
+  fang.geometry(shellShape, ash, shellAt(.38, .52, .43, [.12, -.24, .14]))
+  spine(fang, chalk, [.14, -.41, .29], [.09, -.98, .62], .25, .13)
+  spine(fang, bone, [.09, -.98, .62], [-.47, -1.31, .8], .14, .005)
+  paired(insect, fang, 'jaw', [.68, -.39, 2.44])
+  glow(insect, lime, 2.32, weaverEmitter, .56)
+  return insect
+}
+
+function mantis() {
+  const bark = 0x613339, husk = 0xb2704d, ivory = 0xffdaa2, rose = 0xff6fb1
+  const body = new Hull()
+  for (const [depth, width, color] of [[0, .74, bark], [-.72, .88, husk], [-1.41, .82, bark], [-2.08, .7, husk], [-2.73, .48, bark]]) {
+    body.geometry(shellShape, color, shellAt(width, width * .87, .97, [0, -1.46 - depth * .15, depth]))
+  }
+  spine(body, bark, [0, -1.53, .05], [0, 1.78, 1.67], .54, .39)
+  spine(body, husk, [0, -.54, .55], [0, .92, 1.3], .41, .73)
+  body.geometry(shellShape, bark, shellAt(1.32, .67, .74, [0, 1.99, 1.88]))
+  body.face(ivory, [[-1.26, 2.29, 2.28], [1.26, 2.29, 2.28], [0, 1.04, 2.82]], .66)
+  for (const side of [-1, 1]) {
+    body.frame.makeScale(side, 1, 1)
+    spine(body, ivory, [.18, -1.41, .5], [.44, .91, 1.82], .08, .14)
+    body.geometry(shellShape, ink, shellAt(.56, .69, .59, [1.07, 2.12, 2.05]))
+    body.geometry(shellShape, rose, shellAt(.46, .58, .48, [1.16, 2.2, 2.27]), true)
+    body.face(0xffc3ca, [[.79, 2.39, 2.55], [1.12, 2.74, 2.45], [1.49, 2.47, 2.55], [1.19, 2.51, 2.7]], .12, true)
+    body.face(bark, [[0, 2.33, 2.63], [.83, 2.28, 2.58], [.21, 1.56, 2.79]], .23)
+    spine(body, husk, [.33, 1.52, 2.48], [.13, 1.09, 2.94], .19, .01)
+    spine(body, bark, [.42, 2.42, 1.84], [.74, 3.24, 1.44], .097, .052)
+    spine(body, ivory, [.74, 3.24, 1.44], [1.93, 3.51, .17], .059, .004)
+    for (const depth of [-1.68, -.24]) {
+      const knee: Point = [2.16 - depth * .47, -.75 + depth * .64, depth]
+      const ankle: Point = [1.26 - depth * .77, -3.29, depth + .28]
+      spine(body, bark, [.4, -1.31, depth], knee, .21, .11)
+      spine(body, husk, knee, ankle, .14, .056)
+      spine(body, ivory, ankle, [ankle[0] - .56, -3.58, depth + .64], .083, .004)
+    }
+  }
+  const insect = body.build()
+  const wing = new Hull()
+  const tip: Point = [-.38, -1.43, -5.72]
+  wing.face(bark, [[0, 0, 0], [.2, .72, -2.39], [.07, .41, -4.08], tip, [-.46, -1.68, -3.18], [-.23, -1.14, -1.41]], .12)
+  const fork: Point = [-.06, -.33, -2.63]
+  wing.face(husk, [[0, 0, 0], [.2, .72, -2.39], [.07, .41, -4.08], fork], .07)
+  spine(wing, ivory, [0, 0, 0], fork, .093, .055)
+  spine(wing, bone, fork, tip, .063, .012)
+  spine(wing, bone, fork, [-.46, -1.68, -3.18], .054, .01)
+  paired(insect, wing, 'fin', [.33, -.81, .11])
+  const arm = new Hull()
+  const elbow: Point = [1.42, -3.64, .73]
+  const wrist: Point = [3.18, -.14, 1.4]
+  spine(arm, bark, [0, 0, 0], elbow, .37, .23)
+  spine(arm, ivory, [.22, -.34, .29], [1.35, -3.57, .94], .14, .058)
+  arm.geometry(shellShape, husk, shellAt(.41, .48, .43, elbow))
+  arm.face(husk, [elbow, [3.12, -2.14, 1.51], [3.59, -.78, 1.64], wrist, [2.41, -.86, 1.48]], .62)
+  arm.face(ivory, [elbow, [3.12, -2.14, 1.55], [3.59, -.78, 1.68], [2.83, -1.39, 1.62]], .17)
+  spine(arm, bark, elbow, wrist, .29, .31)
+  for (const fraction of [.19, .34, .49, .64, .79]) {
+    const tooth = new Vector3(...elbow).lerp(new Vector3(...wrist), fraction)
+    arm.face(rose, [[tooth.x, tooth.y, tooth.z + .29], [tooth.x + .22, tooth.y + .37, tooth.z + .38], [tooth.x - .46, tooth.y + .44, tooth.z + .52]], .21, true)
+  }
+  arm.geometry(shellShape, bark, shellAt(.36, .37, .39, wrist))
+  arm.face(ivory, [[3.42, -.13, 1.67], [3.04, .29, 1.74], [2.31, -.06, 1.96], [1.67, -1.18, 2.21]], .37)
+  arm.face(rose, [[3.05, -.19, 1.99], [2.33, -.04, 2.03], [1.67, -1.18, 2.26], [1.24, -2.63, 2.37]], .17, true)
+  paired(insect, arm, 'jaw', [.48, .61, 1.25])
+  for (const side of [-1, 1]) glow(insect, rose, 1.82, [side * 1.16, 2.2, 2.69], .42)
+  return insect
+}
+
 export const swarm = {
   wasp: wasp(),
   moth: moth(),
   beetle: beetle(),
   fly: fly(),
+  weaver: weaver(),
+  mantis: mantis(),
 }
 
 /** The ship a fly is carrying, and the one that flies back to you when the fly dies. */
