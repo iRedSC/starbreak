@@ -6,6 +6,10 @@ export type SoundEvent =
   | 'boost'
   | 'rebound'
   | 'slam'
+  | 'lock'
+  | 'tractor'
+  | 'capture'
+  | 'rescue'
   | 'drill'
   | 'wave'
   | 'lost'
@@ -210,6 +214,26 @@ export class Sound {
         thump(graph, { from: 48, to: 180, start: now + 0.05, length: 0.28, peak: 0.16 });
         grit(graph, { from: 2600, to: 90, start: now, length: 0.9, peak: 0.2 }, 'lowpass', 0.7);
         grit(graph, { from: 700, to: 200, start: now + 0.08, length: 0.35, peak: 0.12 }, 'bandpass', 1.1);
+        break;
+      case 'lock':
+        for (const beat of [0, 0.2, 0.4]) {
+          thump(graph, { from: 150, to: 215, start: now + beat, length: 0.16, peak: 0.2 });
+          grit(graph, { from: 700, to: 1100, start: now + beat, length: 0.12, peak: 0.07 }, 'bandpass', 2);
+        }
+        break;
+      case 'tractor':
+        thump(graph, { from: 62, to: 118, start: now, length: 1.1, peak: 0.24 });
+        thump(graph, { from: 93, to: 177, start: now, length: 1.1, peak: 0.1 });
+        grit(graph, { from: 260, to: 900, start: now, length: 1.1, peak: 0.1 }, 'lowpass', 0.9);
+        break;
+      case 'capture':
+        thump(graph, { from: 210, to: 38, start: now, length: 0.7, peak: 0.3 });
+        grit(graph, { from: 1600, to: 140, start: now, length: 0.8, peak: 0.16 }, 'lowpass', 0.8);
+        break;
+      case 'rescue':
+        thump(graph, { from: 88, to: 262, start: now, length: 0.45, peak: 0.22 });
+        thump(graph, { from: 131, to: 392, start: now + 0.14, length: 0.5, peak: 0.16 });
+        grit(graph, { from: 400, to: 2200, start: now, length: 0.5, peak: 0.08 }, 'lowpass', 0.8);
         break;
       case 'boost':
         grit(graph, { from: 250, to: 900, start: now, length: 0.5, peak: 0.1 * roll }, 'lowpass', 0.7);

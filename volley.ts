@@ -120,6 +120,7 @@ export class Barrage {
     let frontIncoming = this.advance(delta, pilot)
     const offset = new Vector3()
     const eligible = (enemy: Raider) => {
+      if (enemy.species === 'fly') return false
       offset.subVectors(enemy.position, pilot.position)
       if (frontIncoming && offset.dot(pilot.forward) <= 0) return false
       const distance = offset.length()

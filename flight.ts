@@ -2,7 +2,7 @@ import {
   AdditiveBlending, BufferGeometry, Euler, Float32BufferAttribute, Line, LineBasicMaterial,
   MathUtils, Mesh, PerspectiveCamera, Quaternion, Scene, Sprite, Vector3,
 } from 'three'
-import { fighter } from './models'
+import { captive, fighter } from './models'
 import { arena, Obstacles } from './orbit'
 import { Sound } from './sound'
 import { Rebounds } from './rebounds'
@@ -23,7 +23,12 @@ const refillTime = 3
 export const drillReach = drillSpeed * drillDuration
 const maxLives = 5
 const invulnerableTime = 2
-type Lives = 0 | 1 | 2 | 3 | 4 | 5
+export type Lives = 0 | 1 | 2 | 3 | 4 | 5
+/** Which captor a rescued wingman came from. Pairs of these will decide the merged weapon. */
+export type Escort = 'A'
+/** Where each wingman flies, in the ship's own space. There can never be more wingmen than mounts. */
+const escortMounts = [new Vector3(-9.5, -.4, 2.6), new Vector3(9.5, -.4, 2.6)] as const
+type Wingman = { kind: Escort, model: typeof captive, mount: Vector3 }
 const lifeLost = [0, 0, 1, 2, 3, 4] as const
 const lifeGained = [0, 2, 3, 4, 5, 5] as const
 
@@ -171,6 +176,8 @@ export class Flight {
   private drillGlow = 0
   private punch = 0
   private slamAt: Vector3 | null = null
+  private wingmen: Wingman[] = []
+  private wreckAt: Vector3 | null = null
   denied = 0
   private skimDelay = 0
   private speedEffect = 0
@@ -212,9 +219,51 @@ export class Flight {
     if (this.immune > 0 || this.drilling || !this.livesLeft) return
     this.hurt = 1
     this.immune = invulnerableTime
-    this.livesLeft = lifeLost[this.livesLeft]
     this.shake = .29
     this.sound.play('hurt')
+    // A wingman takes the hit for you.
+    const wingman = this.wingmen.pop()
+    if (wingman) {
+      this.wreckAt = wingman.model.getWorldPosition(new Vector3())
+      wingman.model.removeFromParent()
+    } else this.livesLeft = lifeLost[this.livesLeft]
+  }
+
+  /** A tractor beam takes two lives at once. Drilling and the post-hit shield both break its grip. */
+  steal() {
+    if (this.immune > 0 || this.drilling || !this.livesLeft) return false
+    this.hurt = 1
+    this.immune = invulnerableTime
+    this.livesLeft = lifeLost[lifeLost[this.livesLeft]]
+    this.shake = .45
+    return true
+  }
+
+  /** The stolen ship comes home: both lives return and it flies on your wing. */
+  rescue(kind: Escort) {
+    if (!this.livesLeft) return false
+    this.livesLeft = lifeGained[lifeGained[this.livesLeft]]
+    const mount = escortMounts.find(mount => !this.wingmen.some(wingman => wingman.mount === mount))
+    if (mount) {
+      const model = captive.clone()
+      model.position.copy(mount)
+      model.scale.setScalar(.8)
+      this.model.ship.add(model)
+      this.wingmen.push({ kind, model, mount })
+    }
+    this.rebound = .6
+    this.sound.play('rescue')
+    return true
+  }
+
+  /** Gun positions of the wingmen, in the ship's own space. */
+  get escorts(): readonly Vector3[] { return this.wingmen.map(wingman => wingman.mount) }
+
+  /** Where a wingman was just destroyed, handed over exactly once. */
+  takeWreck() {
+    const at = this.wreckAt
+    this.wreckAt = null
+    return at
   }
 
   graze() {

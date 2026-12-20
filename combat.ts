@@ -7,6 +7,7 @@ import { Barrage } from './volley'
 import { glow } from './models'
 import { Wreckage } from './wreckage'
 import { Pickups } from './pickups'
+import { Tractor } from './tractor'
 
 const { Vector3 } = THREE
 
@@ -14,6 +15,11 @@ const boltSpeed = 355
 /** Bugs inside this take a hit from a slam; bolts are erased only inside the smaller radius. */
 const slamReach = 95
 const slamClear = 70
+/**
+ * Share of a repair drop each kill earns, by lives left. Full health earns nothing;
+ * the last life earns one drop per five kills. Shares add up, so drops never depend on luck.
+ */
+const repairShare = [0, .2, .1, .05, .02, 0] as const
 const boltRange = 620
 const tracer = new THREE.Group()
 const streak = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, -.5)
@@ -41,6 +47,8 @@ export class Combat {
   private contact = new Vector3()
   private group = new THREE.Group()
   private barrage = new Barrage(this.group)
+  private tractor = new Tractor(this.group)
+  private repairMeter = 0
   private shotDelay = 0
   private trackingHeld = false
   private chainTime = 0
@@ -64,6 +72,7 @@ export class Combat {
     this.scene.remove(this.group)
     this.effects.dispose()
     this.pickups.dispose()
+    this.tractor.dispose()
     for (const enemy of this.enemies) enemy.dispose()
     this.pilot.dispose()
   }
@@ -101,11 +110,18 @@ export class Combat {
     this.cannon *= -1
     const source = model.ship.localToWorld(new Vector3(this.cannon * 4.4, 0, -.2))
     const aim = camera.position.clone().addScaledVector(forward, this.obstacles.distance(camera.position, forward, 240))
+    const heading = aim.sub(source).normalize()
+    this.launch(source, heading)
+    // Each wingman fires alongside you, parallel to your shot.
+    for (const mount of this.pilot.escorts) this.launch(model.ship.localToWorld(mount.clone().setZ(-.2)), heading)
+  }
+
+  private launch(source: THREE.Vector3, heading: THREE.Vector3) {
     const mesh = tracer.clone()
     mesh.position.copy(source)
-    mesh.lookAt(aim)
+    mesh.lookAt(source.clone().add(heading))
     mesh.scale.z = .05
-    const path = new THREE.Ray(source, aim.sub(source).normalize())
+    const path = new THREE.Ray(source, heading.clone())
     const limit = this.obstacles.distance(source, path.direction, boltRange)
     this.group.add(mesh)
     this.shots.push({ mesh, path, limit, traveled: 0 })
@@ -157,7 +173,12 @@ export class Combat {
     this.effects.explode(target, this.pilot.camera.quaternion, drilled)
     target.dispose()
     this.enemies.splice(this.enemies.indexOf(target), 1)
-    if (this.defeated % 4 === 0) this.pickups.drop('repair', target.position)
+    if (this.tractor.release(target)) this.pickups.drop('rescue', target.position)
+    this.repairMeter += repairShare[this.pilot.lives]
+    if (this.repairMeter >= 1) {
+      this.repairMeter -= 1
+      this.pickups.drop('repair', target.position)
+    }
     if (this.locked === target) this.locked = null
     if (this.drillTarget === target) this.drillTarget = null
   }
@@ -207,6 +228,8 @@ export class Combat {
     this.pilot.follow(delta, this.elapsed)
     const slam = this.pilot.takeSlam()
     if (slam) this.slam(slam)
+    const wreck = this.pilot.takeWreck()
+    if (wreck) this.effects.spray(wreck, 44, 1.15)
     for (let index = this.enemies.length - 1; index >= 0; index--) {
       const enemy = this.enemies[index]
       enemy.advance(this.elapsed, delta, this.pilot, this.obstacles)
@@ -221,6 +244,7 @@ export class Combat {
       this.pilot.immune = Math.max(this.pilot.immune, 1)
     }
     this.barrage.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, this.reinforcements.pressure)
+    this.tractor.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound)
     this.drillTarget = this.checkDrill()
     this.shotDelay -= delta
     if (this.pilot.lives && !this.pilot.drilling && (input.fire || input.held('KeyJ')) && this.shotDelay <= 0) this.shoot()

@@ -14,15 +14,21 @@ import {
 } from 'three'
 import type { Flight } from './flight'
 import type { Obstacles } from './orbit'
-import { repairPod } from './models'
+import { captive, repairPod } from './models'
 
-export type PickupKind = 'repair'
+export type PickupKind = 'repair' | 'rescue'
 
 type PickupSpec = {
   model: Object3D
   color: Color
   available: (pilot: Flight) => boolean
   collect: (pilot: Flight) => boolean
+  /** How close you must pass before it starts flying to you. */
+  magnetRange: number
+  /** Seconds before it blinks out if left alone. */
+  lifetime: number
+  /** Billboards face the camera; ships keep the camera's heading so you see them from behind, like your own. */
+  size: number
 }
 
 const specs: Record<PickupKind, PickupSpec> = {
@@ -31,12 +37,23 @@ const specs: Record<PickupKind, PickupSpec> = {
     color: new Color(0x9aff56),
     available: (pilot) => pilot.canRepair,
     collect: (pilot) => pilot.repair(),
+    magnetRange: 54,
+    lifetime: 15,
+    size: 1,
+  },
+  /** A stolen ship set free: it never expires and comes to you from anywhere it can see you. */
+  rescue: {
+    model: captive,
+    color: new Color(0xc98bff),
+    available: (pilot) => pilot.lives > 0,
+    collect: (pilot) => pilot.rescue('A'),
+    magnetRange: Infinity,
+    lifetime: Infinity,
+    size: .8,
   },
 }
 
-const lifetime = 15
-const blinkFrom = 12.5
-const magnetRange = 54
+const blinkWarning = 2.5
 const magnetSmoothing = 8
 const collectRadius = 6
 const pickupDrag = 2.2
@@ -148,14 +165,14 @@ export class Pickups extends Group {
     this.previousAnchor.copy(pickup.anchor)
     const distance = this.toPilot.subVectors(pilot.position, pickup.anchor).length()
     this.toPilot.normalize()
-    const attracted = spec.available(pilot) && (pickup.pull > 0 || distance <= magnetRange) &&
+    const attracted = spec.available(pilot) && (pickup.pull > 0 || distance <= spec.magnetRange) &&
       obstacles.distance(pickup.anchor, this.toPilot, distance) >= distance
     if (attracted) {
       pickup.pull += (1 - pickup.pull) * (1 - Math.exp(-magnetSmoothing * delta))
       const pursuit = this.toPilot.multiplyScalar(100 + 120 * pickup.pull).add(pilot.velocity)
       pickup.velocity.lerp(pursuit, 1 - Math.exp(-16 * delta))
     } else {
-      if (pickup.age >= lifetime) return false
+      if (pickup.age >= spec.lifetime) return false
       if (pickup.pull > 0) pickup.velocity.clampLength(0, scatterSpeed)
       pickup.pull = 0
       pickup.velocity.multiplyScalar(Math.exp(-pickupDrag * delta))
@@ -182,10 +199,11 @@ export class Pickups extends Group {
 
   private place(pickup: Pickup, pilot: Flight) {
     const { body, anchor, age, pull } = pickup
+    const { lifetime, size } = specs[pickup.kind]
     body.position.set(anchor.x, anchor.y + Math.sin(age * 3) * 0.6, anchor.z)
-    body.scale.setScalar(1 + Math.sin(age * 5) * 0.06 + pull * 0.2)
+    body.scale.setScalar(size * (1 + Math.sin(age * 5) * 0.06 + pull * 0.2))
     body.quaternion.copy(pilot.camera.quaternion)
-    body.visible = pull > 0 || age < blinkFrom || Math.floor(age * 8) % 2 === 0
+    body.visible = pull > 0 || age < lifetime - blinkWarning || Math.floor(age * 8) % 2 === 0
   }
 
   private release(index: number) {

@@ -23,6 +23,8 @@ export class Obstacles {
   private local = new Vector3()
   private normal = new Vector3()
   private ray = new THREE.Ray()
+  private fatRock = new THREE.Sphere()
+  private fatBox = new THREE.Box3()
 
   box(frame: THREE.Matrix4, width: number, height: number, depth: number) {
     const center = new Vector3(), rotation = new Quaternion(), scale = new Vector3()
@@ -39,15 +41,28 @@ export class Obstacles {
     return sphere
   }
 
-  distance(origin: THREE.Vector3, direction: THREE.Vector3, max: number) {
+  /**
+   * How far a ray travels before hitting something, up to `max`. A `margin` fattens every obstacle by
+   * that much, which answers "would a body this wide fit?" Obstacles the origin is already within
+   * `margin` of are tested at their true size, so a body touching a wall can still see its way off it.
+   */
+  distance(origin: THREE.Vector3, direction: THREE.Vector3, max: number, margin = 0) {
     const hit = this.local
     this.ray.set(origin, direction)
     for (const rock of this.rocks) {
-      if (this.ray.intersectSphere(rock, hit)) max = Math.min(max, hit.distanceTo(origin))
+      let target = rock
+      if (margin && rock.center.distanceTo(origin) > rock.radius + margin) {
+        target = this.fatRock
+        target.center.copy(rock.center)
+        target.radius = rock.radius + margin
+      }
+      if (this.ray.intersectSphere(target, hit)) max = Math.min(max, hit.distanceTo(origin))
     }
     for (const { bounds, inverse } of this.boxes) {
       this.ray.set(origin, direction).applyMatrix4(inverse)
-      if (this.ray.intersectBox(bounds, hit)) max = Math.min(max, hit.distanceTo(this.ray.origin))
+      let target = bounds
+      if (margin && !this.fatBox.copy(bounds).expandByScalar(margin).containsPoint(this.ray.origin)) target = this.fatBox
+      if (this.ray.intersectBox(target, hit)) max = Math.min(max, hit.distanceTo(this.ray.origin))
     }
     return max
   }
