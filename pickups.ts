@@ -129,6 +129,9 @@ export class Pickups extends Group {
   private relativeStart = new Vector3()
   private relativeEnd = new Vector3()
 
+  /** Whether any pickup of this kind is still waiting to be collected. */
+  has(kind: PickupKind) { return this.pickups.some(pickup => pickup.kind === kind) }
+
   drop(kind: PickupKind, position: Vector3) {
     const body = specs[kind].model.clone()
     body.position.copy(position)

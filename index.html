@@ -12,8 +12,8 @@
   <canvas id="radar"></canvas>
   <header>
     <div class="location">
-      <div class="tag"><i></i>SECTOR 01</div>
-      <h1>Vesper Station</h1>
+      <div class="tag"><i></i><span id="sector">SECTOR 01</span></div>
+      <h1 id="place">Freighter lane</h1>
       <div class="objective"><svg viewBox="0 0 24 24"><path d="M1 4 9 8 7 13 3 11ZM23 4 15 8 17 13 21 11ZM12 6 16 14 12 21 8 14Z"/></svg><span id="count">08</span> HOSTILES</div>
       <div class="wave" id="wave" role="progressbar" aria-label="Wave progress" aria-valuemin="0" aria-valuemax="46" aria-valuenow="0" aria-valuetext="Wave 01 of 08">
         <span id="wave-label">Wave 01/08</span>
@@ -42,6 +42,13 @@
   </section>
   <div id="launch"><b>❯❯</b> Click to engage <b>❮❮</b></div>
   <div id="speed"><strong>0</strong> m/s<span></span></div>
+  <div id="tally" hidden>
+    <div class="tag"><i></i>Sector clear</div>
+    <ol id="tally-rows"></ol>
+    <div class="tally-total"><span>Bonus</span><strong id="tally-bonus">0</strong></div>
+  </div>
+  <div id="card" hidden><div class="tag"><i></i><span id="card-sector"></span></div><h2 id="card-place"></h2></div>
+  <div id="fade"></div>
   <div id="overlay" hidden>
     <main role="dialog" aria-modal="true" aria-labelledby="heading">
       <div class="tag"><i></i>Starbreak</div>

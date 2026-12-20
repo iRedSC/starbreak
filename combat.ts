@@ -8,6 +8,7 @@ import { glow } from './models'
 import { Wreckage } from './wreckage'
 import { Pickups } from './pickups'
 import { Tractor } from './tractor'
+import type { Level } from './levels'
 
 const { Vector3 } = THREE
 
@@ -43,13 +44,16 @@ type Shot = { mesh: THREE.Group, path: THREE.Ray, limit: number, traveled: numbe
 
 export class Combat {
   enemies = createSwarm()
-  private reinforcements = new Reinforcements(this.enemies.length)
-  readonly totalEnemies = this.enemies.length + this.reinforcements.total
+  private reinforcements: Reinforcements
+  readonly totalEnemies: number
   get defeated() { return this.totalEnemies - this.reinforcements.pending - this.enemies.length }
   get waveNumber() { return this.reinforcements.waveNumber }
   get waveCount() { return this.reinforcements.waveCount }
   private finale = 0
-  get cleared() { return this.finale >= .68 }
+  /** The level ends once the last kill has played out and any freed ship has made it back to you. */
+  get cleared() { return this.finale >= .68 && !this.pickups.has('rescue') }
+  get time() { return this.elapsed }
+  bestChain = 0
   private effects = new Wreckage()
   private pickups = new Pickups()
   private shots: Shot[] = []
@@ -70,13 +74,14 @@ export class Combat {
   private cannon = 0
   locked: Raider | null = null
   drillTarget: Raider | null = null
-  score = 0
   combo = 0
   hit = 0
   kill = 0
   pauseFrame = 0
 
-  constructor(private scene: THREE.Scene, private pilot: Flight, private obstacles: Obstacles, private sound: Sound) {
+  constructor(private scene: THREE.Scene, private pilot: Flight, private obstacles: Obstacles, private sound: Sound, wings: Level['wings'], public score = 0) {
+    this.reinforcements = new Reinforcements(this.enemies.length, wings)
+    this.totalEnemies = this.enemies.length + this.reinforcements.total
     this.scene.add(this.group)
     this.group.add(this.effects, this.pickups, this.lance)
     this.lance.visible = this.scorch.visible = false
@@ -215,6 +220,7 @@ export class Combat {
     if (drilled) this.pilot.impact(1)
     this.sound.play('kill')
     this.combo = this.chainTime > 0 ? Math.min(8, this.combo + 1) : 1
+    this.bestChain = Math.max(this.bestChain, this.combo)
     this.chainTime = 3.2
     this.score += (drilled ? 250 : this.pilot.drifting ? 150 : 100) * this.combo
     this.effects.explode(target, this.pilot.camera.quaternion, drilled)

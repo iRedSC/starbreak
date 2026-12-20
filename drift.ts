@@ -37,7 +37,7 @@ export class Drift {
   private rocks: Rock[]
 
   /** `keepClear` is a region no pass may cross, such as the freighter. */
-  constructor(scene: THREE.Scene, obstacles: Obstacles, private random: () => number, private keepClear: THREE.Sphere) {
+  constructor(scene: THREE.Object3D, obstacles: Obstacles, private random: () => number, private keepClear: THREE.Sphere) {
     const material = new THREE.MeshLambertMaterial({ color: 0x544b63, flatShading: true })
     this.rocks = [34, 48, 26].map((radius, index) => {
       const mesh = new THREE.Mesh(boulder(radius, random), material)

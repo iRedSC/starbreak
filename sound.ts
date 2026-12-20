@@ -7,6 +7,9 @@ export type SoundEvent =
   | 'rebound'
   | 'slam'
   | 'lock'
+  | 'tally'
+  | 'bank'
+  | 'jump'
   | 'laser'
   | 'tractor'
   | 'capture'
@@ -42,8 +45,6 @@ const TAIL = 0.02;
 const MIN_LEVEL = 0.0001;
 const ENGINE_SMOOTHING = 0.05;
 const NOISE_SECONDS = 2;
-/** Level 1's track. */
-const MUSIC_SOURCE = '/string-duel-in-orbit.mp3';
 const MUSIC_LEVEL = 0.35;
 const VARIATION = 0.1;
 const DRILL_PULSES = 8;
@@ -56,7 +57,7 @@ function variation(): number {
   return 1 - VARIATION + Math.random() * VARIATION * 2;
 }
 
-function build(muted: boolean): Graph {
+function build(muted: boolean, track: string): Graph {
   const context = new AudioContext();
   const master = context.createGain();
   master.gain.value = muted ? 0 : 1;
@@ -84,7 +85,7 @@ function build(muted: boolean): Graph {
   engineTone.start();
   engineRumble.start();
 
-  const music = new Audio(MUSIC_SOURCE);
+  const music = new Audio(track);
   music.loop = true;
   music.preload = 'auto';
   const musicGain = context.createGain();
@@ -129,6 +130,7 @@ function grit(graph: Graph, shape: Shape, type: BiquadFilterType, quality: numbe
 export class Sound {
   private graph: Graph | null = null;
   private muted = false;
+  private source = '';
   private musicWanted = false;
   private killTimes: number[] = [];
 
@@ -140,8 +142,17 @@ export class Sound {
   }
 
   unlock(): void {
-    if (!this.graph) this.graph = build(this.muted);
+    if (!this.graph) this.graph = build(this.muted, this.source);
     this.graph.context.resume().catch(ignoreRejection);
+    this.syncMusic();
+  }
+
+  /** Sets which song plays. Switching restarts from the top; naming the current song does nothing. */
+  track(source: string): void {
+    if (source === this.source) return;
+    this.source = source;
+    if (!this.graph) return;
+    this.graph.music.src = source;
     this.syncMusic();
   }
 
@@ -221,6 +232,20 @@ export class Sound {
         thump(graph, { from: 96, to: 92, start: now, length: 0.26, peak: 0.1 });
         thump(graph, { from: 144, to: 139, start: now, length: 0.26, peak: 0.05 });
         grit(graph, { from: 1900, to: 1500, start: now, length: 0.26, peak: 0.035 }, 'bandpass', 3);
+        break;
+      case 'tally':
+        thump(graph, { from: 120, to: 78, start: now, length: 0.22, peak: 0.2 });
+        grit(graph, { from: 900, to: 300, start: now, length: 0.12, peak: 0.06 }, 'lowpass', 0.9);
+        break;
+      case 'bank':
+        thump(graph, { from: 82, to: 196, start: now, length: 0.9, peak: 0.2 });
+        thump(graph, { from: 123, to: 294, start: now + 0.1, length: 0.9, peak: 0.12 });
+        grit(graph, { from: 500, to: 2600, start: now, length: 0.95, peak: 0.07 }, 'lowpass', 0.8);
+        break;
+      case 'jump':
+        thump(graph, { from: 44, to: 150, start: now, length: 1.5, peak: 0.3 });
+        grit(graph, { from: 180, to: 3200, start: now, length: 1.5, peak: 0.16 }, 'lowpass', 0.7);
+        grit(graph, { from: 2600, to: 120, start: now + 1.45, length: 0.9, peak: 0.18 }, 'lowpass', 0.7);
         break;
       case 'lock':
         for (const beat of [0, 0.2, 0.4]) {

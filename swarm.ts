@@ -4,7 +4,7 @@ import { Detour } from './detour'
 import { hauler, type Obstacles } from './orbit'
 import { drillSpeed, type Flight } from './flight'
 
-type Species = keyof typeof swarm
+export type Species = keyof typeof swarm
 const size = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4 }
 const durability = { wasp: 1, moth: 2, beetle: 3, fly: 5 } as const
 type Integrity = 0 | 1 | 2 | 3 | 4 | 5
@@ -26,9 +26,9 @@ const onHauler = (x: number, y: number, z: number) => new Vector3(x, y, z).apply
 
 /** Opening formation perched in a line above the spine, silhouetted against the sky. */
 const formation: [Species, number, number, number, -1 | 1][] = [
-  ['wasp', 34, 104, -60, 1], ['beetle', 40, 96, 95, 1],
-  ['moth', 14, 132, -150, -1], ['wasp', 34, 122, 25, -1],
-  ['moth', 14, 136, 150, 1], ['beetle', 44, 92, -155, -1],
+  ['wasp', 34, 120, -60, 1], ['beetle', 40, 112, 95, 1],
+  ['moth', 14, 148, -150, -1], ['wasp', 34, 138, 25, -1],
+  ['moth', 14, 152, 150, 1], ['beetle', 44, 108, -155, -1],
 ]
 
 /**
@@ -315,34 +315,27 @@ export function createSwarm() {
   return enemies
 }
 
-const wings: Species[][] = [
-  ['wasp', 'wasp', 'wasp', 'wasp', 'wasp'],
-  ['beetle', 'moth', 'fly', 'moth', 'beetle'],
-  ['wasp', 'wasp', 'moth', 'wasp', 'wasp', 'moth'],
-  ['beetle', 'wasp', 'beetle', 'wasp', 'beetle'],
-  ['wasp', 'wasp', 'fly', 'wasp', 'moth', 'moth', 'wasp'],
-  ['beetle', 'moth', 'beetle', 'moth', 'beetle'],
-  ['wasp', 'wasp', 'beetle', 'wasp', 'moth', 'wasp', 'beetle'],
-]
-
 export class Reinforcements {
-  readonly total = wings.reduce((sum, wing) => sum + wing.length, 0)
-  readonly waveCount = 1 + wings.length
+  readonly total: number
+  readonly waveCount: number
   private wing = 0
   private member = 0
   private next = 3.6
   private launched = 0
-  constructor(private openingSize: number) {}
+  constructor(private openingSize: number, private wings: readonly (readonly Species[])[]) {
+    this.total = wings.reduce((sum, wing) => sum + wing.length, 0)
+    this.waveCount = 1 + wings.length
+  }
   get pending() { return this.total - this.launched }
   get waveNumber() { return 1 + this.wing + Number(this.member > 0) }
-  get exhausted() { return this.wing === wings.length }
-  get pressure() { return this.wing / wings.length }
+  get exhausted() { return this.wing === this.wings.length }
+  get pressure() { return this.wing / this.wings.length }
 
   arrive(time: number, active: number) {
     const early = active === 0 || (active <= 2 && this.member === 0)
     if (this.exhausted || active >= 16 || (time < this.next && !early)) return
     const direction = this.wing % 2 ? -1 : 1
-    const species = wings[this.wing][this.member]
+    const species = this.wings[this.wing][this.member]
     // Wasps lap the whole hull; moths sweep back and forth along the near face, one half each.
     const glide = species !== 'wasp'
     const run = new StationRun(glide ? direction * .45 : direction > 0 ? 2.61 : 4.28, direction, glide ? 'glide' : 'dive')
@@ -351,7 +344,7 @@ export class Reinforcements {
     const spread = (this.member % 3 - 1) * .19
     enemy.beamIn(time, new Vector3(.2 + spread * .5, .3 + spread, -direction).normalize().applyQuaternion(haulerTurn))
     this.member++
-    if (this.member === wings[this.wing].length) {
+    if (this.member === this.wings[this.wing].length) {
       this.member = 0
       this.wing++
       this.next = time + 4.8 - this.pressure * 1.4

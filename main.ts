@@ -3,20 +3,33 @@ import { Scene } from 'three'
 import { Combat } from './combat'
 import { Flight, Input } from './flight'
 import { drawHud, element, sizeHud } from './hud'
-import { approach } from './orbit'
+import { levels } from './levels'
+import type { LifeState } from './lives'
+import { buildLevel } from './orbit'
+import { bankStart, bonuses, tallyAt, type Row } from './tally'
 import { Sound } from './sound'
 import { Screen } from './screen'
 
 const canvas = element('world') as HTMLCanvasElement
 const screen = new Screen(canvas)
 const scene = new Scene()
-const { sky, obstacles, scenery } = approach(scene)
 const sound = new Sound()
 const input = new Input()
-let pilot = new Flight(scene, obstacles, sound)
-let battle = new Combat(scene, pilot, obstacles, sound)
-type Mode = 'ready' | 'flying' | 'paused' | 'controls' | 'won' | 'lost'
+/** Adding ?level=2 to the address starts on that level, for trying a later level without replaying the earlier ones. */
+const requested = Number(new URLSearchParams(location.search).get('level')) - 1
+let stage = Number.isInteger(requested) && requested >= 0 && requested < levels.length ? requested : 0
+let world = buildLevel(scene, levels[stage])
+let pilot = new Flight(scene, world.obstacles, sound)
+let battle = new Combat(scene, pilot, world.obstacles, sound, levels[stage].wings)
+/** The score you arrived at this level with, which a retry gives back. */
+let entryScore = 0
+/** 'cleared' is the bonus tally over the live scene; 'jumping' is the flight out to the next level. */
+type Mode = 'ready' | 'flying' | 'paused' | 'controls' | 'cleared' | 'jumping' | 'won' | 'lost'
 let mode: Mode = 'ready'
+const underway = (state: Mode) => state === 'flying' || state === 'cleared' || state === 'jumping'
+sound.track(levels[stage].music)
+element('sector').textContent = levels[stage].sector
+element('place').textContent = levels[stage].name
 let muted = false
 const touch = matchMedia('(pointer: coarse)').matches
 if (touch) element('launch').childNodes[1].textContent = ' Tap to engage '
@@ -35,14 +48,14 @@ function change(next: Mode) {
   mode = next
   document.body.dataset.mode = next
   input.clear()
-  sound.music(next === 'flying')
-  const dialog = next !== 'flying' && next !== 'ready'
+  sound.music(underway(next))
+  const dialog = !underway(next) && next !== 'ready'
   element('overlay').hidden = !dialog
   if (!dialog) return
   if (document.pointerLockElement === canvas) document.exitPointerLock()
   sound.engine(0, false, false)
   const ended = next === 'won' || next === 'lost'
-  element('heading').textContent = { won: 'Approach clear', lost: 'Ship lost', paused: 'Paused', controls: 'Flight controls' }[next]
+  element('heading').textContent = { won: `${levels[stage].name} clear`, lost: 'Ship lost', paused: 'Paused', controls: 'Flight controls' }[next]
   element('bindings').hidden = ended
   element('result').textContent = ended ? `${String(battle.score).padStart(6, '0')} points` : ''
   element('resume').hidden = ended
@@ -60,12 +73,96 @@ function engage() {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
 }
 
-function restart() {
+/** Tears down the current level and builds another, carrying score and, when given, lives and upgrades. */
+function enter(index: number, score: number, life?: LifeState) {
   battle.dispose()
-  pilot = new Flight(scene, obstacles, sound)
-  battle = new Combat(scene, pilot, obstacles, sound)
+  world.dispose()
+  stage = index
+  entryScore = score
+  const level = levels[index]
+  world = buildLevel(scene, level)
+  pilot = new Flight(scene, world.obstacles, sound, life)
+  battle = new Combat(scene, pilot, world.obstacles, sound, level.wings, score)
+  sound.track(level.music)
+  element('sector').textContent = level.sector
+  element('place').textContent = level.name
+  element('tally').hidden = true
   resize()
+}
+
+/** Retry the level you are on with fresh lives and the score you arrived with; after the last level, start over. */
+function restart() {
+  if (mode === 'won') enter(0, 0)
+  else enter(stage, entryScore)
   engage()
+}
+
+let tallyRows: Row[] = []
+let tallyTime = 0
+let tallyBase = 0
+let tallyLanded = 0
+let tallyBanking = false
+function startTally() {
+  tallyRows = bonuses({ lives: pilot.lives, upgrade: pilot.upgrade, time: battle.time, par: levels[stage].par, bestChain: battle.bestChain })
+  tallyTime = tallyLanded = 0
+  tallyBanking = false
+  tallyBase = battle.score
+  element('tally-rows').replaceChildren(...tallyRows.map(row => {
+    const item = document.createElement('li')
+    for (const [tag, content] of [['span', row.label], ['em', row.detail], ['strong', '0']]) {
+      item.appendChild(document.createElement(tag)).textContent = content
+    }
+    return item
+  }))
+  element('tally').hidden = false
+  element('tally').classList.remove('banking')
+  change('cleared')
+}
+
+/** Advances the tally, and returns true once the bonus is fully in the score. */
+function runTally(delta: number) {
+  tallyTime += delta
+  const view = tallyAt(tallyRows, tallyTime)
+  const items = element('tally-rows').children
+  view.shown.forEach((value, index) => {
+    if (value === null) return
+    items[index].classList.add('in')
+    items[index].lastElementChild!.textContent = String(value)
+  })
+  const landed = view.shown.filter(value => value !== null).length
+  if (landed > tallyLanded) sound.play('tally')
+  tallyLanded = landed
+  if (view.banking && !tallyBanking) {
+    sound.play('bank')
+    element('tally').classList.add('banking')
+  }
+  tallyBanking = view.banking
+  element('tally-bonus').textContent = String(view.bonus)
+  battle.score = tallyBase + view.banked
+  return view.done
+}
+
+const jumpLength = 1.5
+let jumpTime = 0
+let fade = 0
+function startJump() {
+  jumpTime = 0
+  element('tally').hidden = true
+  sound.play('jump')
+  change('jumping')
+}
+
+function arrive() {
+  enter(stage + 1, battle.score, pilot.lifeState)
+  pilot.arrive()
+  const card = element('card')
+  element('card-sector').textContent = levels[stage].sector
+  element('card-place').textContent = levels[stage].name
+  // Re-adding the element restarts its entrance animation.
+  card.hidden = true
+  void card.offsetWidth
+  card.hidden = false
+  change('flying')
 }
 
 function toggleMute() {
@@ -97,7 +194,12 @@ window.addEventListener('keydown', event => {
   }
   if (event.repeat) return
   if (key === 'KeyM') return toggleMute()
-  if (mode === 'lost' || mode === 'won') return
+  if (mode === 'lost' || mode === 'won' || mode === 'jumping') return
+  if (mode === 'cleared') {
+    // Any key skips straight to the payout.
+    tallyTime = Math.max(tallyTime, bankStart(tallyRows))
+    return
+  }
   if (key === 'KeyP' || key === 'Escape' || key === 'KeyH') {
     if (mode === 'paused' || mode === 'controls') engage()
     else change(key === 'KeyH' ? 'controls' : 'paused')
@@ -121,6 +223,7 @@ window.addEventListener('keyup', event => {
 
 canvas.addEventListener('mousedown', event => {
   if (mode === 'ready') return engage()
+  if (mode === 'cleared') tallyTime = Math.max(tallyTime, bankStart(tallyRows))
   if (mode !== 'flying') return
   if (event.button === 0) input.fire = true
   if (event.button === 2) input.tapDrill()
@@ -191,29 +294,46 @@ function animate(now: number) {
   requestAnimationFrame(animate)
   let delta = Math.min(.075, (now - previous) / 1000)
   previous = now
+  idle += delta
   if (mode === 'ready') {
-    idle += delta
     pilot.follow(delta, idle)
     battle.idle(idle)
-    scenery.update(delta)
-  } else if (mode === 'flying') {
+    world.scenery.update(delta)
+  } else if (mode === 'flying' || mode === 'cleared') {
     const freeze = Math.min(delta, battle.pauseFrame)
     battle.pauseFrame -= freeze
     delta -= freeze
     let remaining = delta
     while (remaining > 0) {
       const step = Math.min(1 / 90, remaining)
-      scenery.update(step)
+      world.scenery.update(step)
       battle.update(input, step)
       remaining -= step
-      if (!pilot.lives || battle.cleared) {
-        change(pilot.lives ? 'won' : 'lost')
-        break
+      if (mode !== 'flying') continue
+      if (!pilot.lives) change('lost')
+      else if (battle.cleared) startTally()
+      else continue
+      break
+    }
+    if (mode === 'cleared' && runTally(delta)) {
+      if (stage + 1 < levels.length) startJump()
+      else {
+        element('tally').hidden = true
+        change('won')
       }
     }
+  } else if (mode === 'jumping') {
+    jumpTime += delta
+    pilot.jump(delta)
+    pilot.follow(delta, idle)
+    world.scenery.update(delta)
+    if (jumpTime >= jumpLength) arrive()
   } else return
-  sky.position.copy(pilot.camera.position)
-  screen.draw(scene, pilot.camera, pilot.speedFraction)
+  // The jump whites out as it accelerates, and the new level fades in from white.
+  fade = mode === 'jumping' ? Math.min(1, (jumpTime / (jumpLength - .15)) ** 2.5) : Math.max(0, fade - delta / 1.1)
+  element('fade').style.opacity = String(fade)
+  world.sky.position.copy(pilot.camera.position)
+  screen.draw(scene, pilot.camera, pilot.speedFraction + (mode === 'jumping' ? jumpTime * 2.4 : fade * 2))
   drawHud(pilot, battle, delta)
 }
 requestAnimationFrame(animate)

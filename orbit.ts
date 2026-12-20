@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { glow, Hull } from './models'
 import { Drift } from './drift'
 import { freighter } from './freighter'
+import type { Level } from './levels'
 
 const { Vector3, Matrix4, Quaternion, MathUtils } = THREE
 /** The fight happens around this point; swarm routes and orb beacons are laid out in its frame. */
@@ -13,6 +14,11 @@ export const relayRadius = 7.5 * arenaScale
 export const relayNormal = new Vector3(0, 0, 1).transformDirection(arenaFrame)
 /** Level 1 approach: the station looks the same size as before, but is six times bigger and six times farther. */
 const stationScale = arenaScale * 6
+const planetRange = 15000
+/** Everything out by the station is pushed this many times farther and made this many times bigger, which looks identical but keeps it behind anything you can reach. */
+const farPush = 2
+/** Unit direction from the start point to the station. */
+export const stationBearing = arena.clone().normalize().multiplyScalar(3150).setY(-120).normalize()
 /** Radians per second: one turn takes about five minutes, slow enough to read as enormous. */
 const stationSpin = .02
 const stationFrame = tilt.clone().scale(new Vector3().setScalar(stationScale)).setPosition(arena.clone().normalize().multiplyScalar(3150).setY(-120))
@@ -147,7 +153,7 @@ function recede(group: THREE.Object3D) {
 
 const haze = new THREE.Color(0x18213d)
 
-function space(scene: THREE.Scene, random: () => number) {
+function space(random: () => number) {
   const sky = new THREE.Group()
   const texture = (path: string) => {
     const image = new THREE.TextureLoader().load(path)
@@ -172,13 +178,13 @@ function space(scene: THREE.Scene, random: () => number) {
   const pinpoints = new THREE.Points(stars, new THREE.PointsMaterial({ size: 1.25, sizeAttenuation: false, fog: false, depthWrite: false, color: 0xb4dfff, vertexColors: true }))
   pinpoints.renderOrder = -3
   sky.add(pinpoints)
-  const planet = new THREE.Mesh(new THREE.PlaneGeometry(2100, 2100), texture('/aurelia.webp'))
-  planet.position.set(-.96, .61, -1).setLength(1590)
+  // The planet sits far beyond the station so the station always draws in front of it.
+  const planet = new THREE.Mesh(new THREE.PlaneGeometry(2100, 2100).scale(planetRange / 1590, planetRange / 1590, 1), texture('/aurelia.webp'))
+  planet.position.set(-.96, .61, -1).setLength(planetRange)
   planet.lookAt(0, 0, 0)
   planet.material.transparent = true
   planet.renderOrder = -2
   sky.add(planet)
-  scene.add(sky)
   return sky
 }
 
@@ -370,10 +376,11 @@ const parked: { offset: [number, number, number], heading: number, size: number 
   { offset: [-300, 900, -600], heading: 2.2, size: 1.7 },
 ]
 
-function buildFreighters(scene: THREE.Scene, sky: THREE.Group, obstacles: Obstacles) {
-  const { model, colliders } = freighter()
+/** The landmark you fight around, solid, plus freighters parked out by the station. */
+function buildShips(level: Level, world: THREE.Group, sky: THREE.Group, obstacles: Obstacles) {
+  const { model, colliders } = level.landmark()
   model.applyMatrix4(hauler)
-  scene.add(model)
+  world.add(model)
   for (const { center, size } of colliders) obstacles.box(hauler.clone().multiply(new Matrix4().makeTranslation(...center)), ...size)
   const station = new Vector3().setFromMatrixPosition(stationFrame)
   for (const { offset, heading, size } of parked) {
@@ -386,21 +393,32 @@ function buildFreighters(scene: THREE.Scene, sky: THREE.Group, obstacles: Obstac
   }
 }
 
-/** Level 1: holding the approach lane, with the station looming ahead. */
-export function approach(scene: THREE.Scene) {
+/** Builds one level's whole world into `scene`. Call `dispose` before building the next. */
+export function buildLevel(scene: THREE.Scene, level: Level) {
   MathUtils.seededRandom(814)
   const random = () => MathUtils.seededRandom()
   const obstacles = new Obstacles()
-  const sky = space(scene, random)
+  const sky = space(random)
+  const world = new THREE.Group()
+  scene.add(sky, world)
   scene.fog = new THREE.FogExp2(0x283966, .00105)
   const sun = new THREE.DirectionalLight(0xffebdf, 2.44)
   sun.position.set(-4, 6, 2)
   const rim = new THREE.DirectionalLight(0x649cff, 2.1)
   rim.position.set(2, 1, -5)
-  scene.add(sun, rim, new THREE.HemisphereLight(0xc8deff, 0x655b97, 1.42))
-  const turn = buildStation(sky, random)
-  const traffic = buildTraffic(sky, random)
-  buildFreighters(scene, sky, obstacles)
+  world.add(sun, rim, new THREE.HemisphereLight(0xc8deff, 0x655b97, 1.42))
+  // The station and everything around it: pushed out of reach, then enlarged about the station by how close this level is.
+  const far = new THREE.Group()
+  const station = new Vector3().setFromMatrixPosition(stationFrame)
+  far.matrixAutoUpdate = false
+  far.matrix.makeScale(farPush, farPush, farPush)
+    .multiply(new Matrix4().makeTranslation(station))
+    .multiply(new Matrix4().makeScale(level.loom, level.loom, level.loom))
+    .multiply(new Matrix4().makeTranslation(station.clone().negate()))
+  sky.add(far)
+  const turn = buildStation(far, random)
+  const traffic = buildTraffic(far, random)
+  buildShips(level, world, far, obstacles)
   const belt = new Hull()
   const stone = (center: THREE.Vector3, radius: number) => {
     const rock = new THREE.IcosahedronGeometry(radius, radius > 8 ? 1 : 0)
@@ -423,8 +441,8 @@ export function approach(scene: THREE.Scene) {
     center.y += center.x * .31 - 52
     if (center.distanceTo(arena) > 190 * arenaScale) stone(center, 1.2 + random() ** 5 * 24)
   }
-  scene.add(belt.build())
-  const drift = new Drift(scene, obstacles, random, new THREE.Sphere(arena, 235))
+  world.add(belt.build())
+  const drift = new Drift(world, obstacles, random, new THREE.Sphere(arena, 235))
   /** Everything in the level that moves on its own: asteroids, the station's turn, shuttle traffic. */
   const scenery = {
     update(delta: number) {
@@ -434,5 +452,13 @@ export function approach(scene: THREE.Scene) {
     },
   }
   scenery.update(0)
-  return { sky, obstacles, scenery }
+  const dispose = () => {
+    scene.remove(sky, world)
+    for (const root of [sky, world]) {
+      root.traverse(child => {
+        if (child instanceof THREE.Mesh || child instanceof THREE.Points) child.geometry.dispose()
+      })
+    }
+  }
+  return { sky, obstacles, scenery, dispose }
 }

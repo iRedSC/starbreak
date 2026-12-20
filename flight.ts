@@ -1,11 +1,11 @@
 import {
   AdditiveBlending, BufferGeometry, Euler, Float32BufferAttribute, Line, LineBasicMaterial,
-  Group, MathUtils, Mesh, PerspectiveCamera, Quaternion, Scene, Sprite, Vector3,
+  Group, MathUtils, Matrix4, Mesh, PerspectiveCamera, Quaternion, Scene, Sprite, Vector3,
 } from 'three'
 import { fighter } from './models'
-import { apply, canRepair, fresh, slots, upgradeOf, type Kind, type LifeEvent } from './lives'
+import { apply, canRepair, fresh, slots, upgradeOf, type Kind, type LifeEvent, type LifeState } from './lives'
 import { upgradeKit, type Upgrade } from './upgrades'
-import { arena, Obstacles } from './orbit'
+import { arena, Obstacles, stationBearing } from './orbit'
 import { Sound } from './sound'
 import { Rebounds } from './rebounds'
 
@@ -24,6 +24,10 @@ const rollBrake = 140
 const refillTime = 3
 export const drillReach = drillSpeed * drillDuration
 const invulnerableTime = 2
+const jumpSpeed = 1500
+const origin = new Vector3(), up = new Vector3(0, 1, 0)
+const jumpHeading = stationBearing.clone().add(new Vector3(0, .5, 0)).normalize()
+const jumpLook = new Matrix4(), jumpTurn = new Quaternion()
 const upgrades = ['A', 'AA'] as const satisfies readonly Upgrade[]
 const cannons = [new Vector3(-4.4, 0, -.2), new Vector3(4.4, 0, -.2)]
 
@@ -153,7 +157,7 @@ export class Flight {
   readonly velocity = new Vector3()
   readonly rotation = new Quaternion()
   readonly forward = new Vector3(0, 0, -1)
-  readonly camera = new PerspectiveCamera(64, 1, .16, 9000)
+  readonly camera = new PerspectiveCamera(64, 1, .16, 40000)
   readonly cameraArm = new Vector3()
   private bank = 0
   private pitch = 0
@@ -171,7 +175,7 @@ export class Flight {
   private drillGlow = 0
   private punch = 0
   private slamAt: Vector3 | null = null
-  private life = fresh
+  private life: LifeState
   private kits: Record<Upgrade, { model: Group, muzzles: Vector3[] }>
   private wreckAt: Vector3 | null = null
   denied = 0
@@ -190,7 +194,9 @@ export class Flight {
   skim = 0
   rebound = 0
 
-  constructor(scene: Scene, private obstacles: Obstacles, private sound: Sound) {
+  /** `life` carries lives and upgrades over from the previous level. */
+  constructor(scene: Scene, private obstacles: Obstacles, private sound: Sound, life: LifeState = fresh) {
+    this.life = life
     this.rebounds = new Rebounds(obstacles.relays)
     const kit = (name: Upgrade) => {
       const { model, muzzles } = upgradeKit(name)
@@ -275,6 +281,8 @@ export class Flight {
     return true
   }
 
+  /** Lives and upgrades as they stand, to carry into the next level. */
+  get lifeState() { return this.life }
   get lives() { return this.life.lives }
   get canRepair() { return canRepair(this.life) }
   /** The life meter, first life to last. */
@@ -426,6 +434,31 @@ export class Flight {
     this.drive = damp(this.drive, this.boosting || this.drilling ? 1 : this.braking ? 0 : thrust * .55, 9, delta)
     this.cameraLead.lerp(this.velocity, 1 - Math.exp(-delta * 5))
     this.sound.engine(this.speedFraction, this.boosting, this.drifting)
+  }
+
+  /** Autopilot for leaving a cleared level: swing toward the station, climbing clear of the landmark, and pile on speed. */
+  jump(delta: number) {
+    const heading = jumpHeading
+    this.rotation.slerp(jumpTurn.setFromRotationMatrix(jumpLook.lookAt(origin, heading, up)), 1 - Math.exp(-delta * 3))
+    this.forward.set(0, 0, -1).applyQuaternion(this.rotation)
+    this.ceiling = jumpSpeed
+    this.velocity.copy(this.forward).multiplyScalar(Math.min(jumpSpeed, this.velocity.length() + 620 * delta))
+    this.position.addScaledVector(this.velocity, delta)
+    this.obstacles.repel(this.position, this.velocity, 2.3)
+    this.bank = damp(this.bank, 0, 6, delta)
+    this.speedEffect = damp(this.speedEffect, 1, 5, delta)
+    this.drive = 1
+    this.punch = Math.min(4, this.punch + delta * 3)
+    this.cameraLead.lerp(this.velocity, 1 - Math.exp(-delta * 5))
+    this.sound.engine(1, true, false)
+  }
+
+  /** Drop out of a jump still carrying some of its speed, which bleeds off over the first second. */
+  arrive() {
+    this.ceiling = 240
+    this.velocity.copy(this.forward).multiplyScalar(240)
+    this.speedEffect = 1
+    this.punch = 2.5
   }
 
   /** Spin at full rate while drilling, then brake smoothly so the roll ends level instead of snapping. */
