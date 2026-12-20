@@ -42,7 +42,8 @@ const TAIL = 0.02;
 const MIN_LEVEL = 0.0001;
 const ENGINE_SMOOTHING = 0.05;
 const NOISE_SECONDS = 2;
-const MUSIC_SOURCE = '/dust-and-determination.mp3';
+/** Level 1's track. */
+const MUSIC_SOURCE = '/string-duel-in-orbit.mp3';
 const MUSIC_LEVEL = 0.35;
 const VARIATION = 0.1;
 const DRILL_PULSES = 8;
