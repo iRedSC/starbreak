@@ -419,51 +419,75 @@ function wasp() {
 }
 
 /** Where the fly's proboscis ends, in its own model space; its laser and tractor beam start here. */
-export const flyEmitter: Point = [0, -1.62, 4.05]
+export const flyEmitter: Point = [0, -.86, 3.94]
 
 /** A fat bottle fly: bulging faceted red eyes, a striped abdomen, broad pale wings, and a beam emitter for a mouth. */
 function fly() {
-  const shell = 0x1f4a3b, sheen = 0x5c9a52, eyes = 0xa3152a
+  const oil = 0x23372e, jade = 0x568441, lime = 0xb4cd62, vein = 0x404f3c
   const body = new Hull()
-  body.geometry(shellShape, ink, shellAt(1.9, 1.75, 1.9, [0, .1, .4]))
-  body.geometry(shellShape, shell, shellAt(1.72, 1.5, 1.62, [0, .56, .28]))
-  for (let segment = 0; segment < 4; segment++) {
-    const girth = 2.15 - segment * .36
-    body.geometry(shellShape, segment % 2 ? shell : sheen, shellAt(girth, girth * .84, .98, [0, -.3 - segment * .22, -1.45 - segment * .82]))
+  body.geometry(shellShape, ink, shellAt(2.14, 1.86, 1.96, [0, .26, .04]))
+  body.geometry(shellShape, oil, shellAt(2.03, 1.76, 1.84, [0, .64, -.08]))
+  for (const [height, depth, width, color] of [
+    [-.58, -1.17, 2.23, jade], [-1.04, -1.55, 2.18, oil], [-1.51, -1.84, 1.99, 0x879941],
+    [-1.92, -2.08, 1.71, oil], [-2.24, -2.31, 1.29, jade], [-2.48, -2.42, .82, ink],
+  ]) {
+    body.geometry(shellShape, color, shellAt(width, .77, .96, [0, height, depth]))
   }
-  body.geometry(shellShape, 0x2b2230, shellAt(1.2, 1.1, 1, [0, -.1, 2.25]))
-  spine(body, 0x4a3038, [0, -.72, 2.95], [0, -1.5, 3.8], .36, .24)
-  body.cylinder(ink, [0, -1.56, 3.9], .44, .2, false, 7)
-  body.cylinder(0xc04dff, [0, -1.62, 4.02], .3, .1, true, 7)
+  body.geometry(shellShape, oil, shellAt(1.74, 1.38, 1.17, [0, .23, 1.98]))
+  body.geometry(shellShape, ink, shellAt(.94, .89, .78, [0, -.52, 2.59]))
+  spine(body, 0x745059, [0, -.49, 2.92], [0, -.86, 3.57], .49, .34)
+  body.cylinder(ink, [0, -.86, 3.56], .61, .42, false, 10, .4)
+  body.cylinder(0xb239ff, [0, -.86, 3.77], .48, .08, true, 10)
+  body.cylinder(0x371546, [0, -.86, 3.82], .36, .1, false, 10)
+  body.cylinder(0xffdfff, [0, -.86, 3.9], .23, .08, true, 10)
   for (const side of [-1, 1]) {
     body.frame.makeScale(side, 1, 1)
-    body.geometry(shellShape, eyes, shellAt(.98, 1.14, .92, [.86, .28, 2.42]))
-    for (const [across, height, depth, radius] of [[1.1, .7, 3.08, .2], [1.5, .2, 2.95, .2], [.82, .1, 3.3, .17], [1.3, -.32, 2.92, .16], [.62, .74, 3.2, .14]]) {
-      body.geometry(shellShape, 0xff3b30, shellAt(radius, radius, radius, [across, height, depth]), true)
+    body.geometry(shellShape, jade, shellAt(.83, .81, 1.46, [.83, 1.55, .24]))
+    spine(body, lime, [.33, 2.28, .26], [.69, 1.56, 1.69], .105, .025)
+    for (let tuft = 0; tuft < 6; tuft++) {
+      const root: Point = [.22 + tuft * .3, 2.08 - tuft * tuft * .033, .53]
+      spine(body, oil, root, [root[0] * 1.39, root[1] + .84 - tuft * .056, -.13], .108, .006)
     }
-    spine(body, bone, [.3, .86, 2.9], [.52, 1.5, 3.5], .1, .02)
-    for (let bristle = 0; bristle < 5; bristle++) {
-      const root: Point = [.5 + bristle * .22, 1.72 - bristle * .1, .9 - bristle * .5]
-      spine(body, 0x0f0c14, root, [root[0] + .26, root[1] + .7, root[2] - .3], .07, .008)
-    }
+    body.geometry(shellShape, ink, shellAt(1.12, 1.34, 1, [1.06, .41, 2.06]))
+    body.geometry(shellShape, 0x691533, shellAt(1.04, 1.26, .96, [1.09, .43, 2.28]))
+    body.geometry(shellShape, 0xce1635, shellAt(.94, 1.13, .86, [1.08, .53, 2.49]))
+    body.face(0xff4939, [[.34, .91, 3.01], [.76, 1.48, 2.91], [1.32, 1.51, 2.87], [1.07, 1.14, 3.27]], .22, true)
+    body.face(0xf62a38, [[1.07, 1.14, 3.27], [1.32, 1.51, 2.87], [1.84, .96, 2.99], [1.56, .74, 3.26]], .18, true)
+    spine(body, oil, [.13, 1.16, 2.61], [.27, 1.81, 3.02], .14, .08)
+    spine(body, lime, [.27, 1.81, 3.02], [.91, 2.19, 3.13], .085, .004)
+    spine(body, jade, [.89, -.47, 2.54], [.68, -1.23, 3.23], .23, .13)
+    spine(body, bone, [.68, -1.23, 3.23], [.38, -1.54, 3.57], .14, .006)
     for (let leg = 0; leg < 3; leg++) {
-      const knee: Point = [2.3 + leg * .3, -1.2 + leg * .25, 1.9 - leg * 1.5]
-      const ankle: Point = [2.1 + leg * .7, -3.3 + leg * .3, 2.7 - leg * 1.8]
-      spine(body, ink, [1.1, -.95, 1.3 - leg * .9], knee, .3, .17)
-      spine(body, 0x35303a, knee, ankle, .2, .08)
-      spine(body, bone, ankle, [ankle[0] + .3, ankle[1] - .5, ankle[2] + .35], .1, .004)
-      spine(body, 0x0f0c14, knee, [knee[0] + .4, knee[1] + .35, knee[2]], .09, .005)
+      const knee: Point = [2.19 + leg * .7, -1.35 + leg * .58, 2.05 - leg * 1.46]
+      const ankle: Point = [1.26 + leg * 1.51, -3.42 + leg * .49, 2.96 - leg * 1.81]
+      const hook: Point = [ankle[0] - .29, ankle[1] - .52, ankle[2] + .19]
+      spine(body, oil, [1.13, -.64, 1.15 - leg * .9], knee, .34, .17)
+      body.geometry(shellShape, jade, shellAt(.24, .26, .24, knee))
+      spine(body, 0x594651, knee, ankle, .18, .074)
+      spine(body, ink, ankle, hook, .11, .065)
+      spine(body, bone, hook, [hook[0] - .32, hook[1] + .05, hook[2] + .25], .08, .004)
+      for (const fraction of [.22, .48, .74]) {
+        const barb = new Vector3(...knee).lerp(new Vector3(...ankle), fraction)
+        spine(body, 0x9b965a, barb.toArray(), [barb.x + .36, barb.y - .21, barb.z + .14], .082, .004)
+      }
     }
   }
   const insect = body.build()
   const wing = new Hull()
-  wing.face(0x7f9692, [[.2, .5, .3], [2.5, 2.3, -.3], [5.5, 2.5, -1.2], [6.3, 1, -1.5], [4.5, -.5, -.9], [.4, -.45, .2]], .12)
-  wing.face(0xd5e6df, [[.6, .45, .38], [2.6, 1.95, -.2], [5.3, 2.1, -1.08], [5.8, 1, -1.3], [4.3, -.15, -.78], [.8, -.2, .3]], .06)
-  spine(wing, 0x2b2a33, [.3, .2, .34], [6, 1.3, -1.36], .12, .03)
-  spine(wing, 0x2b2a33, [1.6, .65, .1], [4.9, 2.2, -1], .08, .02)
-  spine(wing, 0x2b2a33, [2.2, .6, -.06], [4.6, -.3, -.84], .08, .02)
-  paired(insect, wing, 'fin', [1.05, 1.15, .2])
-  glow(insect, 0xff2b3d, 5.5, [0, .3, 3.1], .28)
+  wing.face(vein, [[0, .21, 0], [2.13, 1.69, 0], [4.93, 2.32, 0], [6.14, 2.03, 0], [6.61, 1.26, 0], [6.14, .42, 0], [4.58, -.29, 0], [2.41, -.57, 0], [0, -.23, 0]], .13)
+  wing.face(0x95ae93, [[.22, .11, .05], [2.21, 1.52, .05], [4.94, 2.18, .05], [6.03, 1.9, .05], [6.45, 1.26, .05], [6.01, .53, .05], [4.54, -.16, .05], [2.4, -.43, .05]], .07)
+  wing.face(0xdde8ae, [[.58, .29, .09], [2.21, 1.52, .09], [4.94, 2.18, .09], [6.03, 1.9, .09], [3.28, 1.14, .09]], .06)
+  wing.face(0x648c80, [[.61, .11, .08], [3.11, .54, .08], [4.54, -.16, .08], [2.4, -.43, .08]], .05)
+  const fork: Point = [3.11, .54, .12]
+  spine(wing, oil, [0, 0, .12], fork, .17, .082)
+  spine(wing, vein, fork, [6.47, 1.26, .12], .09, .026)
+  spine(wing, vein, fork, [4.54, -.16, .12], .08, .026)
+  spine(wing, vein, [1.26, .22, .12], [2.4, -.43, .12], .081, .03)
+  spine(wing, vein, [.4, .15, .12], [3.28, 1.14, .12], .092, .06)
+  spine(wing, vein, [3.28, 1.14, .12], [6.03, 1.9, .12], .067, .025)
+  spine(wing, vein, [3.28, 1.14, .12], fork, .061, .046)
+  paired(insect, wing, 'fin', [1.42, 1.07, .12])
+  glow(insect, 0xbb35ff, 3.15, flyEmitter, .68)
   return insect
 }
 
