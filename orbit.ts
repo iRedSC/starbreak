@@ -13,6 +13,8 @@ export const relayRadius = 7.5 * arenaScale
 export const relayNormal = new Vector3(0, 0, 1).transformDirection(arenaFrame)
 /** Level 1 approach: the station looks the same size as before, but is six times bigger and six times farther. */
 const stationScale = arenaScale * 6
+/** Radians per second: one turn takes about five minutes, slow enough to read as enormous. */
+const stationSpin = .02
 const stationFrame = tilt.clone().scale(new Vector3().setScalar(stationScale)).setPosition(arena.clone().normalize().multiplyScalar(3150).setY(-120))
 const tau = Math.PI * 2
 
@@ -221,8 +223,12 @@ export function plateMetal() {
   return new THREE.MeshLambertMaterial({ map, vertexColors: true, flatShading: true })
 }
 
-/** Distant scenery only: no collision, no fog, so it stays crisp on the horizon. */
-function buildStation(scene: THREE.Scene, random: () => number) {
+/**
+ * Distant scenery only: no collision and no fog. It hangs in the sky rather than the world, so it
+ * never shifts or grows as you fly, the way a planet doesn't; that is what makes it read as out of reach.
+ * Returns a function that turns it slowly on its axis.
+ */
+function buildStation(sky: THREE.Group, random: () => number) {
   const group = new THREE.Group()
   const hull = new Hull()
   const moon = 0xa1afa7, pale = 0xcbd2c9, iron = 0x627172, ink = 0x161d28, ember = 0xf3752a, blue = 0x4dcbdc
@@ -308,7 +314,51 @@ function buildStation(scene: THREE.Scene, random: () => number) {
   skin.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2))
   group.add(assembly)
   recede(group)
-  scene.add(group)
+  sky.add(group)
+  // The hull is built in place, so it turns about its own axis through its own center.
+  const center = new Vector3().setFromMatrixPosition(stationFrame)
+  const axis = new Vector3(0, 0, 1).transformDirection(stationFrame)
+  const there = new Matrix4().makeTranslation(center), back = new Matrix4().makeTranslation(center.clone().negate())
+  group.matrixAutoUpdate = false
+  let angle = 0
+  return (delta: number) => {
+    angle += delta * stationSpin
+    group.matrix.copy(there).multiply(new Matrix4().makeRotationAxis(axis, angle)).multiply(back)
+  }
+}
+
+/**
+ * Shuttle traffic: pinpoint lights crawling along lanes between the station and its freighters.
+ * Ships reduced to dots are what tell the eye how big and how far away everything out there is.
+ */
+function buildTraffic(sky: THREE.Group, random: () => number) {
+  const station = new Vector3().setFromMatrixPosition(stationFrame)
+  const ends = [...parked.map(({ offset }) => new Vector3(...offset).add(station)), new Vector3(-2600, 700, -1500).add(station), new Vector3(2200, -500, 2600).add(station)]
+  const tints = [0xffe2b0, 0x8fe9ff, 0xffb14d].map(color => new THREE.Color(color))
+  const shuttles = Array.from({ length: 44 }, (_, index) => ({
+    end: ends[index % ends.length],
+    // Each keeps to its own thread of the lane, and half fly the other way.
+    drift: new Vector3().randomDirection().multiplyScalar(18 + random() * 50),
+    progress: random(),
+    pace: (.006 + random() * .008) * (index % 2 ? -1 : 1),
+  }))
+  const geometry = new THREE.BufferGeometry()
+  const positions = new THREE.Float32BufferAttribute(new Float32Array(shuttles.length * 3), 3)
+  geometry.setAttribute('position', positions)
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(shuttles.flatMap((_, index) => tints[index % tints.length].toArray()), 3))
+  const lights = new THREE.Points(geometry, new THREE.PointsMaterial({ size: 1.7, sizeAttenuation: false, vertexColors: true, fog: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }))
+  lights.frustumCulled = false
+  sky.add(lights)
+  const place = new Vector3()
+  return (delta: number) => {
+    shuttles.forEach((shuttle, index) => {
+      shuttle.progress = (shuttle.progress + shuttle.pace * delta + 1) % 1
+      // Stop short of both ends so lights dock and depart instead of passing through hulls.
+      place.lerpVectors(station, shuttle.end, .12 + .8 * shuttle.progress).add(shuttle.drift)
+      positions.setXYZ(index, place.x, place.y, place.z)
+    })
+    positions.needsUpdate = true
+  }
 }
 
 /** The freighter you defend, broadside to the spawn with its hangar side facing you; the swarm loops around it. */
@@ -320,7 +370,7 @@ const parked: { offset: [number, number, number], heading: number, size: number 
   { offset: [-300, 900, -600], heading: 2.2, size: 1.7 },
 ]
 
-function buildFreighters(scene: THREE.Scene, obstacles: Obstacles) {
+function buildFreighters(scene: THREE.Scene, sky: THREE.Group, obstacles: Obstacles) {
   const { model, colliders } = freighter()
   model.applyMatrix4(hauler)
   scene.add(model)
@@ -332,7 +382,7 @@ function buildFreighters(scene: THREE.Scene, obstacles: Obstacles) {
     copy.rotation.set(.1, heading, -.15)
     copy.scale.setScalar(size)
     recede(copy)
-    scene.add(copy)
+    sky.add(copy)
   }
 }
 
@@ -348,8 +398,9 @@ export function approach(scene: THREE.Scene) {
   const rim = new THREE.DirectionalLight(0x649cff, 2.1)
   rim.position.set(2, 1, -5)
   scene.add(sun, rim, new THREE.HemisphereLight(0xc8deff, 0x655b97, 1.42))
-  buildStation(scene, random)
-  buildFreighters(scene, obstacles)
+  const turn = buildStation(sky, random)
+  const traffic = buildTraffic(sky, random)
+  buildFreighters(scene, sky, obstacles)
   const belt = new Hull()
   const stone = (center: THREE.Vector3, radius: number) => {
     const rock = new THREE.IcosahedronGeometry(radius, radius > 8 ? 1 : 0)
@@ -374,5 +425,14 @@ export function approach(scene: THREE.Scene) {
   }
   scene.add(belt.build())
   const drift = new Drift(scene, obstacles, random, new THREE.Sphere(arena, 235))
-  return { sky, obstacles, drift }
+  /** Everything in the level that moves on its own: asteroids, the station's turn, shuttle traffic. */
+  const scenery = {
+    update(delta: number) {
+      drift.update(delta)
+      turn(delta)
+      traffic(delta)
+    },
+  }
+  scenery.update(0)
+  return { sky, obstacles, scenery }
 }

@@ -10,7 +10,7 @@ import { Screen } from './screen'
 const canvas = element('world') as HTMLCanvasElement
 const screen = new Screen(canvas)
 const scene = new Scene()
-const { sky, obstacles, drift } = approach(scene)
+const { sky, obstacles, scenery } = approach(scene)
 const sound = new Sound()
 const input = new Input()
 let pilot = new Flight(scene, obstacles, sound)
@@ -195,7 +195,7 @@ function animate(now: number) {
     idle += delta
     pilot.follow(delta, idle)
     battle.idle(idle)
-    drift.update(delta)
+    scenery.update(delta)
   } else if (mode === 'flying') {
     const freeze = Math.min(delta, battle.pauseFrame)
     battle.pauseFrame -= freeze
@@ -203,7 +203,7 @@ function animate(now: number) {
     let remaining = delta
     while (remaining > 0) {
       const step = Math.min(1 / 90, remaining)
-      drift.update(step)
+      scenery.update(step)
       battle.update(input, step)
       remaining -= step
       if (!pilot.lives || battle.cleared) {
