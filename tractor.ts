@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import type { Flight } from './flight'
 import type { Obstacles } from './orbit'
-import type { Raider } from './swarm'
+import { captorKind, type Raider } from './swarm'
+import { kindColor } from './lives'
 import type { Sound } from './sound'
 import type { Captives } from './captives'
 import { glow } from './models'
@@ -71,12 +72,15 @@ export function step(beam: Beam, signal: Signal): Beam {
 }
 
 const additive = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false } as const
+const white = new THREE.Color(0xffffff)
 const shaft = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, .5)
 /** A unit cone: its far end has radius 1 at z = 1, and it narrows to the neck at the fly. */
 const sleeve = new THREE.CylinderGeometry(1, .05, 1, 24, 1, true).rotateX(Math.PI / 2).translate(0, 0, .5)
 
 type Rig = {
   beam: Beam
+  /** The color of the upgrade this captor's ship would give you; its cone is this color. */
+  tone: THREE.Color
   ray: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>
   tube: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>
   mark: THREE.Sprite
@@ -84,7 +88,7 @@ type Rig = {
   hum: number
 }
 
-/** Runs every fly's laser sweep, warning, and tractor pull. A ship it catches is handed to Captives. */
+/** Runs every captor's laser sweep, warning, and tractor pull. A ship it catches is handed to Captives. */
 export class Tractor {
   private rigs = new Map<Raider, Rig>()
   private origin = new Vector3()
@@ -95,15 +99,22 @@ export class Tractor {
 
   private adopt(enemy: Raider, time: number) {
     const ray = new THREE.Mesh(shaft, new THREE.MeshBasicMaterial({ color: 0xff3b6b, ...additive }))
-    const tube = new THREE.Mesh(sleeve, new THREE.MeshBasicMaterial({ color: 0xa855ff, side: THREE.DoubleSide, ...additive }))
+    const tone = new THREE.Color(kindColor[captorKind[enemy.species] ?? 'A'])
+    const tube = new THREE.Mesh(sleeve, new THREE.MeshBasicMaterial({ color: tone, side: THREE.DoubleSide, ...additive }))
     const mark = glow(this.group, 0xff3b6b, 12, [0, 0, 0])
     this.group.add(ray, tube)
-    const rig: Rig = { beam: { stage: 'resting', until: time + firstAim }, ray, tube, mark, hum: 0 }
+    const rig: Rig = { beam: { stage: 'resting', until: time + firstAim }, tone, ray, tube, mark, hum: 0 }
     this.rigs.set(enemy, rig)
     return rig
   }
 
-  /** Call when a fly dies, to take down its beam. */
+  /** Whether this captor is committed to its beam right now: warning, open, or shutting. Sighting does not count. */
+  busy(enemy: Raider) {
+    const stage = this.rigs.get(enemy)?.beam.stage
+    return stage === 'locking' || stage === 'pulling' || stage === 'closing'
+  }
+
+  /** Call when a captor dies, to take down its beam. */
   release(enemy: Raider) {
     const rig = this.rigs.get(enemy)
     if (!rig) return
@@ -120,7 +131,7 @@ export class Tractor {
 
   update(time: number, delta: number, enemies: readonly Raider[], pilot: Flight, obstacles: Obstacles, sound: Sound) {
     for (const enemy of enemies) {
-      if (enemy.species !== 'fly' || enemy.arriving) continue
+      if (!captorKind[enemy.species] || enemy.arriving) continue
       const rig = this.rigs.get(enemy) ?? this.adopt(enemy, time)
       const origin = enemy.emitter(this.origin)
       const before = rig.beam
@@ -201,7 +212,7 @@ export class Tractor {
         // The warning: the laser stops moving, strobes white, and the cone's full width swells into view.
         const charge = 1 - (beam.until - time) / lockTime
         const strobe = Math.floor(time * 14) % 2
-        ray.material.color.set(strobe ? 0xffffff : 0xc77dff)
+        ray.material.color.set(strobe ? 0xffffff : rig.tone)
         ray.material.opacity = 1
         ray.scale.set(1.4, 1.4, length)
         tube.visible = true
@@ -212,7 +223,7 @@ export class Tractor {
         break
       }
       case 'pulling':
-        ray.material.color.set(0xe9d5ff)
+        ray.material.color.copy(rig.tone).lerp(white, .7)
         ray.material.opacity = .9
         ray.scale.set(3.4, 3.4, length)
         tube.visible = true
@@ -223,7 +234,7 @@ export class Tractor {
       case 'closing': {
         // The beam winds down: the cone pinches shut and fades instead of blinking out.
         const left = Math.max(0, (beam.until - time) / closeTime)
-        ray.material.color.set(0xc77dff)
+        ray.material.color.copy(rig.tone)
         ray.material.opacity = .9 * left
         ray.scale.set(3.4 * left, 3.4 * left, length)
         tube.visible = true

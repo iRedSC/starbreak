@@ -8,6 +8,7 @@ export type SoundEvent =
   | 'slam'
   | 'lock'
   | 'snare'
+  | 'snared'
   | 'coil'
   | 'lunge'
   | 'heavy'
@@ -255,6 +256,10 @@ export class Sound {
         thump(graph, { from: 110 * roll, to: 34, start: now, length: 0.24, peak: 0.24 * roll });
         thump(graph, { from: 62 * roll, to: 30, start: now, length: 0.32, peak: 0.12 * roll });
         grit(graph, { from: 900, to: 160, start: now, length: 0.12, peak: 0.09 }, 'lowpass', 0.9);
+        break;
+      case 'snared':
+        thump(graph, { from: 130, to: 44, start: now, length: 0.5, peak: 0.26 });
+        grit(graph, { from: 1300, to: 240, start: now, length: 0.6, peak: 0.14 }, 'bandpass', 1.6);
         break;
       case 'snare':
         grit(graph, { from: 380, to: 1500, start: now, length: 0.28, peak: 0.16 }, 'bandpass', 1.4);

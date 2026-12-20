@@ -9,8 +9,8 @@ import { Wreckage } from './wreckage'
 import { Pickups } from './pickups'
 import { Tractor } from './tractor'
 import { Captives } from './captives'
-import { Snares } from './snare'
 import { Lunges } from './lunge'
+import { Snares } from './snare'
 import type { Upgrade } from './upgrades'
 import type { Level } from './levels'
 
@@ -86,8 +86,8 @@ export class Combat {
   private barrage = new Barrage(this.group)
   private captives = new Captives(this.group)
   private tractor = new Tractor(this.group, this.captives)
-  private snares = new Snares(this.group, this.captives)
-  private lunges = new Lunges(this.captives)
+  private snares = new Snares(this.group)
+  private lunges = new Lunges()
   private repairMeter = 0
   private lance = lance.clone()
   private scorch = glow(this.group, 0x9ff6ff, 15, [0, 0, 0])
@@ -345,7 +345,7 @@ export class Combat {
     }
     this.barrage.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, this.reinforcements.pressure)
     this.tractor.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound)
-    this.snares.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound)
+    this.snares.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, enemy => this.tractor.busy(enemy))
     this.lunges.update(this.elapsed, this.enemies, this.pilot, this.obstacles, this.sound)
     this.captives.update(this.elapsed)
     this.drillTarget = this.checkDrill()

@@ -2,6 +2,8 @@ import type { Upgrade } from './upgrades'
 
 /** The captor types whose rescued ships upgrade yours: A rapid fire, B spread shot, C big bullets. */
 export type Kind = 'A' | 'B' | 'C'
+/** Each kind's color, everywhere it shows: beam, tether, freed ship, life pips. The stylesheet repeats these. */
+export const kindColor: Record<Kind, number> = { A: 0xffa733, B: 0xb8ff5a, C: 0xff6fb1 }
 export type Lives = 0 | 1 | 2 | 3 | 4 | 5
 /** Lives currently carried off by captors. They are gone, not empty: nothing but a rescue brings them back. */
 type Taken = 0 | 2 | 4

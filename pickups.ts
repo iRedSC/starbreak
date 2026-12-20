@@ -13,7 +13,7 @@ import {
   Vector3,
 } from 'three'
 import type { Flight } from './flight'
-import type { Kind } from './lives'
+import { kindColor, type Kind } from './lives'
 import type { Obstacles } from './orbit'
 import { captive, repairPod } from './models'
 
@@ -33,10 +33,10 @@ type PickupSpec = {
 }
 
 /** A stolen ship set free: it never expires and comes to you from anywhere it can see you. */
-function rescue(kind: Kind, color: number): PickupSpec {
+function rescue(kind: Kind): PickupSpec {
   return {
     model: captive,
-    color: new Color(color),
+    color: new Color(kindColor[kind]),
     available: (pilot) => pilot.lives > 0,
     collect: (pilot) => pilot.rescue(kind),
     magnetRange: Infinity,
@@ -55,9 +55,9 @@ const specs: Record<PickupKind, PickupSpec> = {
     lifetime: 15,
     size: 1,
   },
-  rescueA: rescue('A', 0xffa733),
-  rescueB: rescue('B', 0xb8ff5a),
-  rescueC: rescue('C', 0xff6fb1),
+  rescueA: rescue('A'),
+  rescueB: rescue('B'),
+  rescueC: rescue('C'),
 }
 
 const blinkWarning = 2.5

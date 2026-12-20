@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import type { Captives } from './captives'
 import type { Flight } from './flight'
 import { glow } from './models'
 import type { Obstacles } from './orbit'
@@ -23,24 +22,18 @@ const snareFull = 14
 const spreadTime = 1.2
 const reach = 520
 
-/** Everything a weaver can be doing. Its snares fly on their own once thrown. */
+/** Everything a weaver's throwing can be doing. Its snares fly on their own once thrown. */
 export type Loom =
   | { stage: 'resting', until: number }
   | { stage: 'winding', until: number }
   /** The instant after a throw; entering this stage is what launches the snares. */
   | { stage: 'thrown', until: number }
-  /** It has your ship (see Captives) and will not throw again. */
-  | { stage: 'holding' }
 
-export type LoomSignal = { type: 'tick', time: number, sight: boolean } | { type: 'caught' }
+/** `free` is whether it can see you and is not busy with its tractor beam. */
+export type LoomSignal = { time: number, free: boolean }
 
-/** The only place a weaver changes stage. It can catch you from any stage but holding, since snares outlive the throw. */
-export function weave(loom: Loom, signal: LoomSignal): Loom {
-  if (signal.type === 'caught') {
-    if (loom.stage === 'holding') throw new Error('A weaver caught a second ship')
-    return { stage: 'holding' }
-  }
-  const { time, sight } = signal
+/** The only place a weaver's throwing changes stage. */
+export function weave(loom: Loom, { time, free: sight }: LoomSignal): Loom {
   switch (loom.stage) {
     case 'resting':
       return time >= loom.until && sight ? { stage: 'winding', until: time + windTime } : loom
@@ -49,8 +42,6 @@ export function weave(loom: Loom, signal: LoomSignal): Loom {
       return time >= loom.until ? { stage: 'thrown', until: time + restTime } : loom
     case 'thrown':
       return time >= loom.until ? { stage: 'resting', until: time } : loom
-    case 'holding':
-      return loom
     default:
       return loom satisfies never
   }
@@ -65,7 +56,10 @@ glow(web, 0x9dff3c, 3.4, [0, 0, 0], .55)
 
 type Snare = { mesh: THREE.Object3D, velocity: THREE.Vector3, age: number, owner: Raider }
 
-/** Runs every weaver's wind-up and throw, and flies the snares. A ship one catches is handed to Captives. */
+/**
+ * Runs every weaver's wind-up and throw, and flies the snares. A snare does no damage: it webs your
+ * ship to a crawl, which is what lets the weaver's tractor beam find you.
+ */
 export class Snares {
   private looms = new Map<Raider, Loom>()
   private snares: Snare[] = []
@@ -74,7 +68,7 @@ export class Snares {
   private side = new Vector3()
   private offset = new Vector3()
 
-  constructor(private group: THREE.Group, private captives: Captives) {}
+  constructor(private group: THREE.Group) {}
 
   /** Call when a weaver dies: its snares in flight die with it. */
   release(enemy: Raider) {
@@ -124,7 +118,8 @@ export class Snares {
     }
   }
 
-  update(time: number, delta: number, enemies: readonly Raider[], pilot: Flight, obstacles: Obstacles, sound: Sound) {
+  /** `busy` says whether a weaver is committed to its tractor beam. It throws while resting or sighting, so a web sets up the beam. */
+  update(time: number, delta: number, enemies: readonly Raider[], pilot: Flight, obstacles: Obstacles, sound: Sound, busy: (enemy: Raider) => boolean) {
     for (const enemy of enemies) {
       if (enemy.species !== 'weaver' || enemy.arriving) continue
       const before = this.looms.get(enemy) ?? { stage: 'resting', until: time + firstThrow }
@@ -132,18 +127,18 @@ export class Snares {
       const toPilot = this.offset.subVectors(pilot.position, origin)
       const range = toPilot.length()
       const sight = pilot.lives > 0 && range < reach && obstacles.distance(origin, toPilot.normalize(), range) >= range - 2
-      const loom = weave(before, { type: 'tick', time, sight })
+      const loom = weave(before, { time, free: sight && !busy(enemy) })
       this.looms.set(enemy, loom)
       if (loom.stage === 'winding' && before.stage !== 'winding') sound.play('lock')
       if (loom.stage === 'thrown' && before.stage === 'winding') {
         this.throw(enemy, origin, pilot)
         sound.play('snare')
       }
-      enemy.focus = loom.stage === 'winding' ? 1 - (loom.until - time) / windTime : 0
+      if (loom.stage === 'winding') enemy.focus = 1 - (loom.until - time) / windTime
     }
     for (let index = this.snares.length - 1; index >= 0; index--) {
       const snare = this.snares[index]
-      const { mesh, velocity, owner } = snare
+      const { mesh, velocity } = snare
       snare.age += delta
       const speed = velocity.length()
       const blocked = obstacles.distance(mesh.position, this.aim.copy(velocity).normalize(), speed * delta) < speed * delta
@@ -156,12 +151,8 @@ export class Snares {
       if (!touching && !blocked && snare.age < snareLife) continue
       this.group.remove(mesh)
       this.snares.splice(index, 1)
-      // Drilling or the post-hit shield tears through a snare; otherwise it takes your ship.
-      if (!touching || !pilot.steal()) continue
-      sound.play('capture')
-      if (this.captives.hold(owner, pilot.position)) this.looms.set(owner, weave(this.looms.get(owner)!, { type: 'caught' }))
-      this.clear(owner)
-      index = Math.min(index, this.snares.length)
+      // Drilling or the post-hit shield tears through a snare; otherwise it webs your ship.
+      if (touching) pilot.snare()
     }
   }
 }

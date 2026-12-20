@@ -44,15 +44,15 @@ export const levels: readonly Level[] = [
     landmark: drydock,
     loom: 1.8,
     par: 240,
-    // Two flies arrive together in the fourth wave: the one chance at a double capture.
+    // New here: the mantis, which lunges. Two flies arrive together in the fifth wave: the first chance at a double capture.
     wings: [
-      ['wasp', 'wasp', 'moth', 'wasp', 'wasp', 'wasp'],
+      ['wasp', 'wasp', 'mantis', 'wasp', 'wasp', 'wasp'],
       ['beetle', 'fly', 'moth', 'moth', 'beetle'],
-      ['wasp', 'moth', 'wasp', 'wasp', 'moth', 'wasp', 'wasp'],
+      ['wasp', 'moth', 'wasp', 'mantis', 'moth', 'wasp', 'wasp'],
       ['beetle', 'fly', 'wasp', 'beetle', 'wasp', 'fly'],
-      ['wasp', 'wasp', 'wasp', 'moth', 'moth', 'wasp', 'beetle'],
-      ['beetle', 'moth', 'fly', 'beetle', 'moth', 'beetle'],
-      ['wasp', 'wasp', 'beetle', 'wasp', 'moth', 'wasp', 'beetle', 'wasp'],
+      ['wasp', 'mantis', 'wasp', 'moth', 'moth', 'wasp', 'beetle'],
+      ['beetle', 'moth', 'fly', 'mantis', 'moth', 'beetle'],
+      ['wasp', 'wasp', 'beetle', 'mantis', 'moth', 'wasp', 'beetle', 'wasp'],
     ],
   },
   {
@@ -65,11 +65,11 @@ export const levels: readonly Level[] = [
     // New here: the weaver (B). A weaver and a fly arrive together in the fifth wave, for a mixed capture.
     wings: [
       ['wasp', 'wasp', 'weaver', 'wasp', 'moth', 'wasp'],
-      ['beetle', 'moth', 'moth', 'beetle', 'wasp', 'wasp'],
+      ['beetle', 'moth', 'mantis', 'beetle', 'wasp', 'wasp'],
       ['wasp', 'weaver', 'wasp', 'moth', 'wasp', 'weaver', 'wasp'],
       ['beetle', 'fly', 'wasp', 'weaver', 'beetle', 'moth'],
-      ['wasp', 'wasp', 'wasp', 'moth', 'moth', 'wasp', 'beetle'],
-      ['beetle', 'weaver', 'moth', 'beetle', 'fly', 'beetle'],
+      ['wasp', 'wasp', 'mantis', 'moth', 'moth', 'wasp', 'beetle'],
+      ['beetle', 'weaver', 'moth', 'beetle', 'fly', 'mantis'],
       ['wasp', 'wasp', 'beetle', 'weaver', 'moth', 'wasp', 'beetle', 'wasp'],
     ],
   },
@@ -80,15 +80,15 @@ export const levels: readonly Level[] = [
     landmark: relayArray,
     loom: 3.6,
     par: 280,
-    // New here: the mantis (C). All three captors appear, so every mix is possible.
+    // New here: the lantern (C). All three captors appear, so every mix is possible.
     wings: [
-      ['wasp', 'wasp', 'mantis', 'wasp', 'moth', 'wasp'],
-      ['beetle', 'moth', 'weaver', 'beetle', 'wasp', 'wasp'],
-      ['wasp', 'mantis', 'wasp', 'moth', 'wasp', 'mantis', 'wasp'],
-      ['beetle', 'fly', 'wasp', 'mantis', 'beetle', 'moth'],
-      ['wasp', 'wasp', 'weaver', 'moth', 'moth', 'wasp', 'mantis'],
-      ['beetle', 'mantis', 'moth', 'beetle', 'fly', 'beetle', 'wasp'],
-      ['wasp', 'mantis', 'beetle', 'weaver', 'moth', 'wasp', 'beetle', 'wasp'],
+      ['wasp', 'wasp', 'lantern', 'wasp', 'moth', 'wasp'],
+      ['beetle', 'moth', 'weaver', 'beetle', 'mantis', 'wasp'],
+      ['wasp', 'lantern', 'wasp', 'moth', 'wasp', 'lantern', 'wasp'],
+      ['beetle', 'fly', 'wasp', 'lantern', 'beetle', 'mantis'],
+      ['wasp', 'wasp', 'weaver', 'moth', 'moth', 'wasp', 'lantern'],
+      ['beetle', 'lantern', 'moth', 'mantis', 'fly', 'beetle', 'wasp'],
+      ['wasp', 'lantern', 'beetle', 'weaver', 'moth', 'mantis', 'beetle', 'wasp'],
     ],
   },
 ]

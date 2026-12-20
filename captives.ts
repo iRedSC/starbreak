@@ -1,6 +1,7 @@
 import * as THREE from 'three'
+import { kindColor } from './lives'
 import { captive } from './models'
-import type { Raider } from './swarm'
+import { captorKind, type Raider } from './swarm'
 
 const orbitGap = 14
 const orbitRate = 1.4
@@ -11,7 +12,7 @@ const strand = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, .5)
 type Held = { ship: THREE.Object3D, tether: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial> }
 
 /**
- * The ships captors are carrying. However a ship was caught (beam, snare, or grab), it ends up here:
+ * The ships captors are carrying. A ship caught in a tractor beam ends up here:
  * full size, swinging around its captor on a tether, until the captor dies and it is set free.
  * A captor can carry only one.
  */
@@ -29,7 +30,7 @@ export class Captives {
     if (this.held.has(enemy)) return false
     const ship = captive.clone()
     ship.position.copy(from)
-    const tether = new THREE.Mesh(strand, new THREE.MeshBasicMaterial({ color: 0xb56bff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }))
+    const tether = new THREE.Mesh(strand, new THREE.MeshBasicMaterial({ color: kindColor[captorKind[enemy.species] ?? 'A'], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }))
     this.group.add(ship, tether)
     this.held.set(enemy, { ship, tether })
     return true

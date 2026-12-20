@@ -1,19 +1,19 @@
 import { MathUtils, Quaternion, Vector3 } from 'three'
-import { flyEmitter, glow, swarm, warpTrail, weaverEmitter } from './models'
+import { flyEmitter, glow, lanternEmitter, swarm, warpTrail, weaverEmitter } from './models'
 import type { Kind } from './lives'
 import { Detour } from './detour'
 import { hauler, type Obstacles } from './orbit'
 import { drillSpeed, type Flight } from './flight'
 
 export type Species = keyof typeof swarm
-const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 5 }
-const durability: Record<Species, Integrity> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 5 }
+const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 4.3, lantern: 5 }
+const durability: Record<Species, Integrity> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5 }
 /** Body radius in model units, before scaling. */
-const girth: Record<Species, number> = { wasp: 5.1, moth: 5.1, beetle: 4.2, fly: 4.6, weaver: 4.3, mantis: 4.2 }
-/** Bugs that steal your ship instead of shooting it, and the upgrade their rescued ship gives. */
-export const captorKind: Partial<Record<Species, Kind>> = { fly: 'A', weaver: 'B', mantis: 'C' }
+const girth: Record<Species, number> = { wasp: 5.1, moth: 5.1, beetle: 4.2, fly: 4.6, weaver: 4.3, mantis: 4.2, lantern: 4.4 }
+/** Bugs that steal your ship with a tractor beam instead of shooting it, and the upgrade their rescued ship gives. */
+export const captorKind: Partial<Record<Species, Kind>> = { fly: 'A', weaver: 'B', lantern: 'C' }
 /** Where a captor's attack leaves its body, in model space. */
-const emitters: Partial<Record<Species, [number, number, number]>> = { fly: flyEmitter, weaver: weaverEmitter }
+const emitters: Partial<Record<Species, [number, number, number]>> = { fly: flyEmitter, weaver: weaverEmitter, lantern: lanternEmitter }
 type Integrity = 0 | 1 | 2 | 3 | 4 | 5
 /** Bugs that hold a distance from you instead of flying a route. `range` is that distance; speeds are in m/s. */
 const hover = {
@@ -21,6 +21,7 @@ const hover = {
   fly: { range: 235, sway: 20, close: 46, retreat: 30, drift: .45, turn: 1.4, pace: 46 },
   weaver: { range: 215, sway: 22, close: 60, retreat: 40, drift: .7, turn: 1.8, pace: 60 },
   mantis: { range: 150, sway: 30, close: 90, retreat: 55, drift: 1.6, turn: 2.6, pace: 90 },
+  lantern: { range: 205, sway: 34, close: 55, retreat: 36, drift: .9, turn: 1.6, pace: 55 },
 } as const
 type Hoverer = keyof typeof hover
 export const hovers = (species: Species): species is Hoverer => species in hover
@@ -212,8 +213,8 @@ export class Raider {
         fin.rotation.z = (.12 * stroke + .16 * charging) * fin.scale.x
       }
     } else if (this.species === 'weaver') {
-      // Rears back and curls its legs in as it winds up to throw.
-      this.braced = charging > 0
+      // Rears back and curls its legs in as its beam charges.
+      this.braced = charging >= 1
       this.body.rotateZ(bank * .25)
       this.body.rotateX(-charging * .35)
       this.fins.forEach((fin, leg) => fin.rotation.z = (Math.sin(time * 2.3 + this.index + leg * .8) * .15 + charging * .45) * fin.scale.x)
@@ -228,6 +229,15 @@ export class Raider {
         fin.rotation.z = Math.sin(time * 38 + this.index) * .12 * fin.scale.x
       }
       for (const jaw of this.jaws) jaw.rotation.z = (.1 + .8 * Math.max(charging, lunging)) * jaw.scale.x
+    } else if (this.species === 'lantern') {
+      // A slow drunken bob, wings fluttering, lamp brightening as its beam charges.
+      this.braced = charging >= 1
+      this.body.rotateZ(bank * .3 + Math.sin(time * 1.3 + this.index) * .1)
+      const beat = Math.sin(time * 46 + this.index)
+      for (const fin of this.fins) {
+        fin.rotation.z = (.25 + beat * .22) * fin.scale.x
+        fin.rotation.y = (.6 + charging * .25) * fin.scale.x
+      }
     } else if (this.species === 'fly') {
       this.braced = charging >= 1
       this.body.rotateZ(bank * .3 + Math.sin(time * 2.1 + this.index) * .07)

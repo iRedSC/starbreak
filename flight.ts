@@ -1,6 +1,6 @@
 import {
   AdditiveBlending, BufferGeometry, Euler, Float32BufferAttribute, Line, LineBasicMaterial,
-  Group, MathUtils, Matrix4, Mesh, PerspectiveCamera, Quaternion, Scene, Sprite, Vector3,
+  Group, IcosahedronGeometry, MathUtils, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, Quaternion, Scene, Sprite, Vector3,
 } from 'three'
 import { fighter } from './models'
 import { apply, canRepair, fresh, slots, upgradeOf, type Kind, type LifeEvent, type LifeState } from './lives'
@@ -24,6 +24,8 @@ const rollBrake = 140
 const refillTime = 3
 export const drillReach = drillSpeed * drillDuration
 const invulnerableTime = 2
+const snareTime = 2.6
+const snaredSpeed = 38
 const jumpSpeed = 1500
 const origin = new Vector3(), up = new Vector3(0, 1, 0)
 const jumpHeading = stationBearing.clone().add(new Vector3(0, .5, 0)).normalize()
@@ -178,6 +180,9 @@ export class Flight {
   private life: LifeState
   private kits: Record<Upgrade, { model: Group, muzzles: Vector3[] }>
   private wreckAt: Vector3 | null = null
+  /** Seconds left webbed by a snare: slowed to a crawl and unable to boost. Drilling tears free. */
+  private snared = 0
+  private web: Mesh<IcosahedronGeometry, MeshBasicMaterial>
   denied = 0
   private skimDelay = 0
   private speedEffect = 0
@@ -203,6 +208,9 @@ export class Flight {
       this.model.ship.add(model)
       return { model, muzzles: muzzles.map(point => new Vector3(...point)) }
     }
+    this.web = new Mesh(new IcosahedronGeometry(1, 1), new MeshBasicMaterial({ color: 0xcfff8a, wireframe: true, transparent: true, depthWrite: false, blending: AdditiveBlending, fog: false }))
+    this.web.visible = false
+    this.model.ship.add(this.web)
     this.kits = Object.fromEntries(upgrades.map(name => [name, kit(name)])) as Flight['kits']
     this.wakes = [-1, 1].map(side => new Wake(scene, side))
     scene.add(this.model.ship, this.rebounds)
@@ -259,6 +267,18 @@ export class Flight {
     this.sound.play('rescue')
     return true
   }
+
+  /** A snare webs the ship: no damage, but it crawls and cannot boost until the web wears off or you drill out. */
+  snare() {
+    if (this.immune > 0 || this.drilling || !this.lives) return false
+    this.snared = snareTime
+    this.velocity.multiplyScalar(.3)
+    this.shake = .3
+    this.sound.play('snared')
+    return true
+  }
+
+  get webbed() { return this.snared > 0 }
 
   /** Where the ship was when an upgrade just broke off it, handed over exactly once. */
   takeWreck() {
@@ -320,6 +340,8 @@ export class Flight {
         this.denied = .28
         return
       }
+      // Drilling tears straight out of a web.
+      this.snared = 0
       if (!this.drilling) {
         this.drillDirection.copy(this.forward)
         this.ceiling = Math.max(this.ceiling, drillSpeed)
@@ -349,6 +371,7 @@ export class Flight {
       }
     }
     this.denied = Math.max(0, this.denied - delta)
+    this.snared = Math.max(0, this.snared - delta)
     const wanted = input.movement()
     const { x: horizontal, y: vertical } = wanted
     const thrust = -wanted.z
@@ -382,7 +405,7 @@ export class Flight {
       this.velocity.copy(this.drillDirection).multiplyScalar(this.ceiling)
     } else if (this.braking) {
       this.velocity.setLength(Math.max(0, this.velocity.length() - 255 * delta))
-    } else if (boost && this.spendBoost()) {
+    } else if (boost && !this.snared && this.spendBoost()) {
       this.velocity.copy(boost).applyQuaternion(this.rotation).setLength(Math.max(maxSpeed, this.velocity.length()))
       this.surge = .24
       this.sound.play('boost')
@@ -402,7 +425,7 @@ export class Flight {
     const home = arena.clone().sub(this.position)
     this.returning = home.length() > 780
     if (this.returning) this.velocity.lerp(home.normalize().multiplyScalar(maxSpeed), 1 - Math.exp(-delta * 9))
-    this.velocity.clampLength(0, this.ceiling)
+    this.velocity.clampLength(0, this.snared ? snaredSpeed : this.ceiling)
     if (this.velocity.lengthSq() < .01) this.velocity.setScalar(0)
     const speed = this.velocity.length()
     this.position.addScaledVector(this.velocity, delta)
@@ -494,6 +517,11 @@ export class Flight {
     for (const name of upgrades) this.kits[name].model.visible = this.upgrade === name
     const guarded = this.immune > 0 && this.lives > 0
     model.guard.visible = guarded
+    // The web clings to the ship and frays as it wears off.
+    this.web.visible = this.snared > 0
+    this.web.scale.setScalar(6.2 + .3 * Math.sin(time * 14))
+    this.web.material.opacity = Math.min(1, this.snared / .5) * .85
+    this.web.rotation.y = time * .8
     if (guarded) model.guard.material.opacity = (.16 + Math.sin(time * 6) * .03) * Math.min(1, this.immune / .3)
     const reverse = this.velocity.dot(this.forward) < -10
     model.jets.forEach((jet, index) => jet.scale.z = (reverse ? .44 : .88 + this.drive * 1.44) + .09 * Math.sin(time * 39 + index))
