@@ -34,12 +34,12 @@ export function apply(state: LifeState, event: LifeEvent): LifeState {
       const left = lives(state.lives - 2)
       return { lives: left, taken: (state.taken + 2) as Taken, pairs: holding(state.pairs, left) }
     }
-    case 'rescue':
-      return {
-        lives: lives(state.lives + 2),
-        taken: (state.taken - 2) as Taken,
-        pairs: [...state.pairs, { kind: event.kind, floor: state.lives }],
-      }
+    case 'rescue': {
+      // Merging heals you fully, and the returned ship's two lives are the top two of the meter.
+      const taken = (state.taken - 2) as Taken
+      const full = lives(maxLives - taken)
+      return { lives: full, taken, pairs: [...state.pairs, { kind: event.kind, floor: lives(full - 2) }] }
+    }
     case 'repair':
       return canRepair(state) ? { ...state, lives: lives(state.lives + 1) } : state
     default:
