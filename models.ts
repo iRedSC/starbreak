@@ -8,6 +8,9 @@ const ochre = 0xf69a1c, pale = 0x91a1a3
 const lit = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true })
 const neon = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })
 
+/** Minimum gap between same-facing coplanar box faces, in model units. */
+const coplanar = .04
+
 export class Hull {
   private surfaces = [{ vertices: [] as number[], colors: [] as number[] }, { vertices: [] as number[], colors: [] as number[] }]
   frame = new Matrix4()
@@ -24,7 +27,53 @@ export class Hull {
     }
   }
 
+  /** Faces of unrotated boxes added since the last frame change, for coplanar detection. */
+  private faces: { axis: number, sign: number, plane: number, low: number[], high: number[] }[] = []
+  private facesFrame = new THREE.Matrix4()
+
+  /**
+   * Grows `size` (and shifts `center`) so none of the new box's faces sits on the same plane,
+   * facing the same way, as an overlapping face added earlier under the same frame. Coplanar
+   * faces z-fight; the later (detail) box always ends up just outside the earlier one.
+   * Only boxes built under the current `frame` are compared.
+   */
+  private separate(center: number[], size: number[]) {
+    if (!this.facesFrame.equals(this.frame)) {
+      this.faces = []
+      this.facesFrame.copy(this.frame)
+    }
+    const local = this.faces
+    for (let axis = 0; axis < 3; axis++) {
+      const [u, v] = [(axis + 1) % 3, (axis + 2) % 3]
+      for (const sign of [-1, 1]) {
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const plane = center[axis] + sign * size[axis] / 2
+          const clash = local.some(face => face.axis === axis && face.sign === sign && Math.abs(face.plane - plane) < coplanar
+            && center[u] - size[u] / 2 < face.high[0] && center[u] + size[u] / 2 > face.low[0]
+            && center[v] - size[v] / 2 < face.high[1] && center[v] + size[v] / 2 > face.low[1])
+          if (!clash) break
+          size[axis] += coplanar
+          center[axis] += sign * coplanar / 2
+        }
+      }
+    }
+    for (let axis = 0; axis < 3; axis++) {
+      const [u, v] = [(axis + 1) % 3, (axis + 2) % 3]
+      for (const sign of [-1, 1]) {
+        this.faces.push({
+          axis, sign, plane: center[axis] + sign * size[axis] / 2,
+          low: [center[u] - size[u] / 2, center[v] - size[v] / 2], high: [center[u] + size[u] / 2, center[v] + size[v] / 2],
+        })
+      }
+    }
+  }
+
   box(color: number, center: Point, size: Point, luminous = false, rotation: Point = [0, 0, 0]) {
+    if (rotation.every(angle => angle === 0)) {
+      center = [...center]
+      size = [...size]
+      this.separate(center, size)
+    }
     const transform = new Matrix4().compose(new Vector3(...center), new Quaternion().setFromEuler(new THREE.Euler(...rotation)), new Vector3(...size))
     this.geometry(cube, color, transform, luminous)
   }
