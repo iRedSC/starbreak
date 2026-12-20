@@ -74,6 +74,62 @@ export class Obstacles {
   }
 }
 
+/**
+ * Sets each star's brightness from the nebula behind it: full inside bright gas, faint in empty sky.
+ * Stars stay invisible until the nebula image has been read, so there is never a flash of uniform stars.
+ */
+function dimOutsideNebula(stars: THREE.BufferGeometry, path: string) {
+  const image = new Image()
+  image.onload = () => {
+    const width = 256, height = 128
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d', { willReadFrequently: true })!
+    context.drawImage(image, 0, 0, width, height)
+    const pixels = context.getImageData(0, 0, width, height).data
+    const light = new Float32Array(width * height)
+    for (let index = 0; index < light.length; index++) {
+      light[index] = .2126 * pixels[index * 4] + .7152 * pixels[index * 4 + 1] + .0722 * pixels[index * 4 + 2]
+    }
+    const ranked = Float32Array.from(light).sort()
+    const empty = ranked[Math.floor(ranked.length * .5)], gas = ranked[Math.floor(ranked.length * .88)]
+    const position = stars.getAttribute('position'), color = stars.getAttribute('color')
+    const direction = new Vector3()
+    for (let index = 0; index < position.count; index++) {
+      direction.fromBufferAttribute(position, index).normalize()
+      // Inverse of the sky dome's SphereGeometry mapping (phiStart -π/2, mirrored on x).
+      const u = ((Math.atan2(direction.z, direction.x) + Math.PI / 2) / tau % 1 + 1) % 1
+      const v = Math.acos(MathUtils.clamp(direction.y, -1, 1)) / Math.PI
+      const sample = light[Math.min(height - 1, Math.floor(v * height)) * width + Math.min(width - 1, Math.floor(u * width))]
+      const brightness = .1 + .9 * MathUtils.smoothstep(sample, empty, gas)
+      color.setXYZ(index, brightness, brightness, brightness)
+    }
+    color.needsUpdate = true
+  }
+  image.src = path
+}
+
+/**
+ * Pushes scenery into the background: darkens it as if in the planet's shadow and lifts it toward
+ * the nebula haze, while lit windows and beacons stay bright so the silhouette still reads.
+ */
+function recede(group: THREE.Object3D) {
+  group.traverse(child => {
+    if (!(child instanceof THREE.Mesh || child instanceof THREE.Sprite)) return
+    child.material = child.material.clone()
+    child.material.fog = false
+    if (child.material instanceof THREE.MeshLambertMaterial) {
+      child.material.color.multiplyScalar(.2)
+      child.material.emissive.set(haze)
+    } else if (child.material instanceof THREE.MeshBasicMaterial) {
+      child.material.color.lerp(haze, .3)
+    }
+  })
+}
+
+const haze = new THREE.Color(0x18213d)
+
 function space(scene: THREE.Scene, random: () => number) {
   const sky = new THREE.Group()
   const texture = (path: string) => {
@@ -94,7 +150,9 @@ function space(scene: THREE.Scene, random: () => number) {
     vertices.push(2400 * radial * Math.sin(angle), 2400 * height, 2400 * radial * Math.cos(angle))
   }
   stars.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
-  const pinpoints = new THREE.Points(stars, new THREE.PointsMaterial({ size: 1.25, sizeAttenuation: false, fog: false, depthWrite: false, color: 0xb4dfff }))
+  stars.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(vertices.length).fill(0), 3))
+  dimOutsideNebula(stars, '/veil.webp')
+  const pinpoints = new THREE.Points(stars, new THREE.PointsMaterial({ size: 1.25, sizeAttenuation: false, fog: false, depthWrite: false, color: 0xb4dfff, vertexColors: true }))
   pinpoints.renderOrder = -3
   sky.add(pinpoints)
   const planet = new THREE.Mesh(new THREE.PlaneGeometry(2100, 2100), texture('/aurelia.webp'))
@@ -234,9 +292,7 @@ function buildStation(scene: THREE.Scene, random: () => number) {
   }
   skin.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2))
   group.add(assembly)
-  group.traverse(child => {
-    if (child instanceof THREE.Mesh || child instanceof THREE.Sprite) child.material.fog = false
-  })
+  recede(group)
   scene.add(group)
 }
 
@@ -260,9 +316,7 @@ function buildFreighters(scene: THREE.Scene, obstacles: Obstacles) {
     copy.position.copy(station).add(new Vector3(...offset))
     copy.rotation.set(.1, heading, -.15)
     copy.scale.setScalar(size)
-    copy.traverse(child => {
-      if (child instanceof THREE.Mesh || child instanceof THREE.Sprite) child.material.fog = false
-    })
+    recede(copy)
     scene.add(copy)
   }
 }
