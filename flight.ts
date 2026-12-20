@@ -1,8 +1,10 @@
 import {
   AdditiveBlending, BufferGeometry, Euler, Float32BufferAttribute, Line, LineBasicMaterial,
-  MathUtils, Mesh, PerspectiveCamera, Quaternion, Scene, Sprite, Vector3,
+  Group, MathUtils, Mesh, PerspectiveCamera, Quaternion, Scene, Sprite, Vector3,
 } from 'three'
-import { captive, fighter } from './models'
+import { fighter } from './models'
+import { apply, canRepair, fresh, slots, upgradeOf, type Kind, type LifeEvent } from './lives'
+import { upgradeKit, type Upgrade } from './upgrades'
 import { arena, Obstacles } from './orbit'
 import { Sound } from './sound'
 import { Rebounds } from './rebounds'
@@ -21,16 +23,9 @@ const rollRate = Math.PI * 2 * 4
 const rollBrake = 140
 const refillTime = 3
 export const drillReach = drillSpeed * drillDuration
-const maxLives = 5
 const invulnerableTime = 2
-export type Lives = 0 | 1 | 2 | 3 | 4 | 5
-/** Which captor a rescued wingman came from. Pairs of these will decide the merged weapon. */
-export type Escort = 'A'
-/** Where each wingman flies, in the ship's own space. There can never be more wingmen than mounts. */
-const escortMounts = [new Vector3(-9.5, -.4, 2.6), new Vector3(9.5, -.4, 2.6)] as const
-type Wingman = { kind: Escort, model: typeof captive, mount: Vector3 }
-const lifeLost = [0, 0, 1, 2, 3, 4] as const
-const lifeGained = [0, 2, 3, 4, 5, 5] as const
+const upgrades = ['A', 'AA'] as const satisfies readonly Upgrade[]
+const cannons = [new Vector3(-4.4, 0, -.2), new Vector3(4.4, 0, -.2)]
 
 class Wake {
   private positions = new Float32BufferAttribute(new Float32Array(60), 3)
@@ -176,7 +171,8 @@ export class Flight {
   private drillGlow = 0
   private punch = 0
   private slamAt: Vector3 | null = null
-  private wingmen: Wingman[] = []
+  private life = fresh
+  private kits: Record<Upgrade, { model: Group, muzzles: Vector3[] }>
   private wreckAt: Vector3 | null = null
   denied = 0
   private skimDelay = 0
@@ -186,7 +182,6 @@ export class Flight {
   private shake = 0
   private cells: 0 | 1 | 2 | 3 = 3
   private recharge = 0
-  private livesLeft: Lives = maxLives
   immune = 0
   drifting = false
   braking = false
@@ -197,6 +192,12 @@ export class Flight {
 
   constructor(scene: Scene, private obstacles: Obstacles, private sound: Sound) {
     this.rebounds = new Rebounds(obstacles.relays)
+    const kit = (name: Upgrade) => {
+      const { model, muzzles } = upgradeKit(name)
+      this.model.ship.add(model)
+      return { model, muzzles: muzzles.map(point => new Vector3(...point)) }
+    }
+    this.kits = { A: kit('A'), AA: kit('AA') }
     this.wakes = [-1, 1].map(side => new Wake(scene, side))
     scene.add(this.model.ship, this.rebounds)
     this.follow(0, 0)
@@ -215,51 +216,45 @@ export class Flight {
     })
   }
 
+  /** Every change to lives goes through here, so upgrade gains and losses are always noticed. */
+  private live(event: LifeEvent) {
+    const before = upgradeOf(this.life)
+    this.life = apply(this.life, event)
+    const after = upgradeOf(this.life)
+    if (before && after !== before && event.type !== 'rescue') this.wreckAt = this.position.clone()
+  }
+
   damage() {
-    if (this.immune > 0 || this.drilling || !this.livesLeft) return
+    if (this.immune > 0 || this.drilling || !this.lives) return
     this.hurt = 1
     this.immune = invulnerableTime
     this.shake = .29
     this.sound.play('hurt')
-    // A wingman takes the hit for you.
-    const wingman = this.wingmen.pop()
-    if (wingman) {
-      this.wreckAt = wingman.model.getWorldPosition(new Vector3())
-      wingman.model.removeFromParent()
-    } else this.livesLeft = lifeLost[this.livesLeft]
+    this.live({ type: 'hit' })
   }
 
-  /** A tractor beam takes two lives at once. Drilling and the post-hit shield both break its grip. */
+  /** A tractor beam carries off your top two lives. Drilling and the post-hit shield both break its grip. */
   steal() {
-    if (this.immune > 0 || this.drilling || !this.livesLeft) return false
+    if (this.immune > 0 || this.drilling || !this.lives) return false
     this.hurt = 1
     this.immune = invulnerableTime
-    this.livesLeft = lifeLost[lifeLost[this.livesLeft]]
     this.shake = .45
+    this.live({ type: 'capture' })
     return true
   }
 
-  /** The stolen ship comes home: both lives return and it flies on your wing. */
-  rescue(kind: Escort) {
-    if (!this.livesLeft) return false
-    this.livesLeft = lifeGained[lifeGained[this.livesLeft]]
-    const mount = escortMounts.find(mount => !this.wingmen.some(wingman => wingman.mount === mount))
-    if (mount) {
-      const model = captive.clone()
-      model.position.copy(mount)
-      model.scale.setScalar(.8)
-      this.model.ship.add(model)
-      this.wingmen.push({ kind, model, mount })
-    }
+  /** The stolen ship comes home: its two lives return as an upgrade's lives. */
+  rescue(kind: Kind) {
+    if (!this.lives) return false
+    this.live({ type: 'rescue', kind })
     this.rebound = .6
+    this.shake = .2
+    this.punch = .8
     this.sound.play('rescue')
     return true
   }
 
-  /** Gun positions of the wingmen, in the ship's own space. */
-  get escorts(): readonly Vector3[] { return this.wingmen.map(wingman => wingman.mount) }
-
-  /** Where a wingman was just destroyed, handed over exactly once. */
+  /** Where the ship was when an upgrade just broke off it, handed over exactly once. */
   takeWreck() {
     const at = this.wreckAt
     this.wreckAt = null
@@ -267,7 +262,7 @@ export class Flight {
   }
 
   graze() {
-    if (this.skimDelay > 0 || !this.livesLeft) return
+    if (this.skimDelay > 0 || !this.lives) return
     this.skimDelay = .95
     this.skim = 1
     this.sound.play('skim')
@@ -275,13 +270,18 @@ export class Flight {
 
   repair() {
     if (!this.canRepair) return false
-    this.livesLeft = lifeGained[this.livesLeft]
+    this.live({ type: 'repair' })
     this.sound.play('repair')
     return true
   }
 
-  get lives() { return this.livesLeft }
-  get canRepair() { return this.livesLeft > 0 && this.livesLeft < maxLives }
+  get lives() { return this.life.lives }
+  get canRepair() { return canRepair(this.life) }
+  /** The life meter, first life to last. */
+  get lifeSlots() { return slots(this.life) }
+  get upgrade() { return upgradeOf(this.life) }
+  /** Gun positions for the current ship, in its own space. */
+  get muzzles(): readonly Vector3[] { return this.upgrade ? this.kits[this.upgrade].muzzles : cannons }
   get drilling() { return this.spin > 0 }
   get charges() { return this.cells }
   get boosting() { return this.surge > 0 }
@@ -458,7 +458,8 @@ export class Flight {
     this.drillGlow = this.drilling ? Math.min(1, this.drillGlow + delta * 14) : Math.max(0, this.drillGlow - delta * 3.2)
     model.drill.visible = this.drillGlow > 0
     model.drill.scale.set(this.drillGlow, this.drillGlow, .4 + this.drillGlow * .6)
-    const guarded = this.immune > 0 && this.livesLeft > 0
+    for (const name of upgrades) this.kits[name].model.visible = this.upgrade === name
+    const guarded = this.immune > 0 && this.lives > 0
     model.guard.visible = guarded
     if (guarded) model.guard.material.opacity = (.16 + Math.sin(time * 6) * .03) * Math.min(1, this.immune / .3)
     const reverse = this.velocity.dot(this.forward) < -10

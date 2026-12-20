@@ -82,8 +82,15 @@ function boostCells(pilot: Flight) {
 
 function lifeShips(pilot: Flight) {
   const { lives } = pilot
+  // Slots are drawn every frame: a rescue or capture changes whose lives they are without changing the count.
+  pilot.lifeSlots.forEach((slot, index) => {
+    const ship = ships[index]
+    ship.classList.toggle('on', slot.state === 'full')
+    ship.classList.toggle('taken', slot.state === 'taken')
+    const tier = slot.state === 'taken' ? '0' : String(slot.tier)
+    if (ship.dataset.tier !== tier) ship.dataset.tier = tier
+  })
   if (pilot === lastPilot && lives === lastLives) return
-  ships.forEach((ship, index) => ship.classList.toggle('on', index < lives))
   if (pilot === lastPilot) {
     for (let index = lastLives; index < lives; index++) ships[index]?.animate(repairFrames, { duration: 520, easing: 'ease-out' })
     for (let index = lives; index < lastLives; index++) ships[index]?.animate(lossFrames, { duration: 520, easing: 'ease-out' })

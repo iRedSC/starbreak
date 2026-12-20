@@ -10,12 +10,15 @@ const { Vector3 } = THREE
 /** The aim point chases you slower than your slowest strafe (66 m/s), so sidestepping always beats it. */
 export const sweepSpeed = 56
 const aimLimit = 4.5
-const lockTime = .65
+const lockTime = .8
 const pullTime = 1.1
 const restTime = 3.4
 const lostSightRest = 1.2
 const firstAim = 1.5
-const beamRadius = 15
+/** The beam is a cone: this wide at the fly, growing by `coneSpread` for every unit of distance. */
+const coneNeck = 5
+const coneSpread = .17
+const coneWidth = (distance: number) => coneNeck + coneSpread * distance
 const reach = 560
 const touch = 7
 const sweepStart = 62
@@ -59,7 +62,8 @@ export function step(beam: Beam, signal: Signal): Beam {
 
 const additive = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false } as const
 const shaft = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, .5)
-const sleeve = new THREE.CylinderGeometry(1, 1, 1, 18, 1, true).rotateX(Math.PI / 2).translate(0, 0, .5)
+/** A unit cone: its far end has radius 1 at z = 1, and it narrows to the neck at the fly. */
+const sleeve = new THREE.CylinderGeometry(1, .05, 1, 24, 1, true).rotateX(Math.PI / 2).translate(0, 0, .5)
 
 type Rig = {
   beam: Beam
@@ -141,7 +145,7 @@ export class Tractor {
       if (beam.stage === 'pulling') {
         const along = this.offset.subVectors(pilot.position, origin).dot(direction)
         const aside = this.offset.addScaledVector(direction, -along).length()
-        if (along > 0 && along < length && aside < beamRadius + 2 && pilot.steal()) {
+        if (along > 0 && along < length && aside < coneWidth(along) && pilot.steal()) {
           const ship = captive.clone()
           ship.scale.setScalar(.8 / enemy.body.scale.x)
           ship.position.set(0, -3.1, .3)
@@ -180,7 +184,7 @@ export class Tractor {
         mark.scale.setScalar(12 + Math.sin(time * 9) * 2)
         break
       case 'locking': {
-        // The warning: the laser stops moving, strobes white, and the beam's full width swells into view.
+        // The warning: the laser stops moving, strobes white, and the cone's full width swells into view.
         const charge = 1 - (beam.until - time) / lockTime
         const strobe = Math.floor(time * 14) % 2
         ray.material.color.set(strobe ? 0xffffff : 0xc77dff)
@@ -188,7 +192,7 @@ export class Tractor {
         ray.scale.set(1.4, 1.4, length)
         tube.visible = true
         tube.material.opacity = .05 + .12 * strobe
-        tube.scale.set(beamRadius * charge, beamRadius * charge, length)
+        tube.scale.set(coneWidth(length) * charge, coneWidth(length) * charge, length)
         mark.visible = true
         mark.scale.setScalar(26)
         break
@@ -199,7 +203,7 @@ export class Tractor {
         ray.scale.set(3.4, 3.4, length)
         tube.visible = true
         tube.material.opacity = .3 + .1 * Math.sin(time * 40)
-        tube.scale.set(beamRadius, beamRadius, length)
+        tube.scale.set(coneWidth(length), coneWidth(length), length)
         mark.visible = false
         break
       default:

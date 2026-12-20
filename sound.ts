@@ -7,6 +7,7 @@ export type SoundEvent =
   | 'rebound'
   | 'slam'
   | 'lock'
+  | 'laser'
   | 'tractor'
   | 'capture'
   | 'rescue'
@@ -214,6 +215,11 @@ export class Sound {
         thump(graph, { from: 48, to: 180, start: now + 0.05, length: 0.28, peak: 0.16 });
         grit(graph, { from: 2600, to: 90, start: now, length: 0.9, peak: 0.2 }, 'lowpass', 0.7);
         grit(graph, { from: 700, to: 200, start: now + 0.08, length: 0.35, peak: 0.12 }, 'bandpass', 1.1);
+        break;
+      case 'laser':
+        thump(graph, { from: 96, to: 92, start: now, length: 0.26, peak: 0.1 });
+        thump(graph, { from: 144, to: 139, start: now, length: 0.26, peak: 0.05 });
+        grit(graph, { from: 1900, to: 1500, start: now, length: 0.26, peak: 0.035 }, 'bandpass', 3);
         break;
       case 'lock':
         for (const beat of [0, 0.2, 0.4]) {

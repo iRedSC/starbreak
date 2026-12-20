@@ -43,6 +43,11 @@ button svg, .reading svg { width: 21px; height: 21px; stroke: currentColor; stro
 .ships { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; gap: 8px; margin: 0 4px; height: 36px; }
 .ship { justify-self: center; width: 100%; max-width: 30px; height: auto; fill: #bddefb32; transform: skew(-9deg); }
 .ship.on { fill: var(--accent); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent), transparent 45%)); }
+/* Lives that belong to an upgrade: amber for the first (rapid fire), cyan for the second (laser). */
+.ship[data-tier="1"] { --accent: #ffa733; stroke: #ffa73388; stroke-width: 1.5; }
+.ship[data-tier="2"] { --accent: #5fefff; stroke: #5fefff88; stroke-width: 1.5; }
+/* Lives a captor is carrying: a hollow violet outline, since they are gone until you win them back. */
+.ship.taken { fill: none; stroke: #b56bff; stroke-width: 1.5; stroke-dasharray: 3 2.5; opacity: .8; }
 .wave { display: grid; gap: 6px; margin-top: 12px; width: clamp(120px, 14vw, 220px); color: #d8e6ff; font-size: 12px; letter-spacing: .13em; }
 .wave-track { height: 7px; transform: skew(-25deg); background: #bddefb32; mask-image: repeating-linear-gradient(90deg,#000 0 calc(12.5% - 2px),transparent calc(12.5% - 2px) 12.5%); }
 .wave-track i { display: block; width: 0; height: 100%; background: linear-gradient(to top, var(--ice) 70%, #d9fbff); transition: width 140ms ease-out; }
