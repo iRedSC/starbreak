@@ -1,6 +1,6 @@
 import { MathUtils, Quaternion, Vector3 } from 'three'
 import { glow, swarm, warpTrail } from './models'
-import { stationFrame, type Obstacles } from './orbit'
+import { arenaFrame, type Obstacles } from './orbit'
 import { drillSpeed, type Flight } from './flight'
 
 type Species = keyof typeof swarm
@@ -50,7 +50,7 @@ class StationRun {
     const angle = this.phase + this.direction * (arc + .23 * Math.sin(curl))
     const radius = 141 + (glide ? 26 * Math.sin(2 * sweep) : 0) + 26 * (1 - Math.cos(curl))
     const depth = 57 + 9 * Math.sin(angle * 3) + (glide ? 31 * (1 - Math.cos(sweep)) : 0) + 16 * (1 - Math.cos(curl))
-    return out.set(radius * Math.cos(angle), radius * Math.sin(angle), depth).applyMatrix4(stationFrame)
+    return out.set(radius * Math.cos(angle), radius * Math.sin(angle), depth).applyMatrix4(arenaFrame)
   }
 
   start() { return this.route(new Vector3()) }

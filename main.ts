@@ -3,14 +3,14 @@ import { Scene } from 'three'
 import { Combat } from './combat'
 import { Flight, Input } from './flight'
 import { drawHud, element, sizeHud } from './hud'
-import { orbit } from './orbit'
+import { approach } from './orbit'
 import { Sound } from './sound'
 import { Screen } from './screen'
 
 const canvas = element('world') as HTMLCanvasElement
 const screen = new Screen(canvas)
 const scene = new Scene()
-const { sky, obstacles } = orbit(scene)
+const { sky, obstacles, drift } = approach(scene)
 const sound = new Sound()
 const input = new Input()
 let pilot = new Flight(scene, obstacles, sound)
@@ -42,7 +42,7 @@ function change(next: Mode) {
   if (document.pointerLockElement === canvas) document.exitPointerLock()
   sound.engine(0, false, false)
   const ended = next === 'won' || next === 'lost'
-  element('heading').textContent = { won: 'Station secure', lost: 'Ship lost', paused: 'Paused', controls: 'Flight controls' }[next]
+  element('heading').textContent = { won: 'Approach clear', lost: 'Ship lost', paused: 'Paused', controls: 'Flight controls' }[next]
   element('bindings').hidden = ended
   element('result').textContent = ended ? `${String(battle.score).padStart(6, '0')} points` : ''
   element('resume').hidden = ended
@@ -195,6 +195,7 @@ function animate(now: number) {
     idle += delta
     pilot.follow(delta, idle)
     battle.idle(idle)
+    drift.update(delta)
   } else if (mode === 'flying') {
     const freeze = Math.min(delta, battle.pauseFrame)
     battle.pauseFrame -= freeze
@@ -202,6 +203,7 @@ function animate(now: number) {
     let remaining = delta
     while (remaining > 0) {
       const step = Math.min(1 / 90, remaining)
+      drift.update(step)
       battle.update(input, step)
       remaining -= step
       if (!pilot.lives || battle.cleared) {

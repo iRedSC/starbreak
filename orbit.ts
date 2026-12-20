@@ -1,12 +1,18 @@
 import * as THREE from 'three'
 import { glow, Hull } from './models'
+import { Drift } from './drift'
 
 const { Vector3, Matrix4, Quaternion, MathUtils } = THREE
-export const station = new Vector3(229, 26, -333)
-const stationScale = 1.82
-export const stationFrame = new Matrix4().makeRotationZ(-.29).multiply(new Matrix4().makeRotationY(.39)).scale(new Vector3().setScalar(stationScale)).setPosition(station)
-export const relayRadius = 7.5 * stationScale
-export const relayNormal = new Vector3(0, 0, 1).transformDirection(stationFrame)
+/** The fight happens around this point; swarm routes and orb beacons are laid out in its frame. */
+export const arena = new Vector3(229, 26, -333)
+const arenaScale = 1.82
+const tilt = new Matrix4().makeRotationZ(-.29).multiply(new Matrix4().makeRotationY(.39))
+export const arenaFrame = tilt.clone().scale(new Vector3().setScalar(arenaScale)).setPosition(arena)
+export const relayRadius = 7.5 * arenaScale
+export const relayNormal = new Vector3(0, 0, 1).transformDirection(arenaFrame)
+/** Level 1 approach: the station looks the same size as before, but is six times bigger and six times farther. */
+const stationScale = arenaScale * 6
+const stationFrame = tilt.clone().scale(new Vector3().setScalar(stationScale)).setPosition(arena.clone().normalize().multiplyScalar(3150).setY(-120))
 const tau = Math.PI * 2
 
 export class Obstacles {
@@ -25,8 +31,11 @@ export class Obstacles {
     this.boxes.push({ bounds, inverse: new Matrix4().makeRotationFromQuaternion(rotation).setPosition(center).invert(), rotation })
   }
 
+  /** The returned sphere is live: moving its center moves the collision. */
   rock(center: THREE.Vector3, radius: number) {
-    this.rocks.push(new THREE.Sphere(center, radius))
+    const sphere = new THREE.Sphere(center, radius)
+    this.rocks.push(sphere)
+    return sphere
   }
 
   distance(origin: THREE.Vector3, direction: THREE.Vector3, max: number) {
@@ -138,7 +147,9 @@ function plateMetal() {
   return new THREE.MeshLambertMaterial({ map, vertexColors: true, flatShading: true })
 }
 
-function buildStation(scene: THREE.Scene, obstacles: Obstacles, random: () => number) {
+/** Distant scenery only: no collision, no fog, so it stays crisp on the horizon. */
+function buildStation(scene: THREE.Scene, random: () => number) {
+  const group = new THREE.Group()
   const hull = new Hull()
   const moon = 0xa1afa7, pale = 0xcbd2c9, iron = 0x627172, ink = 0x161d28, ember = 0xf3752a, blue = 0x4dcbdc
   const base = stationFrame
@@ -148,7 +159,6 @@ function buildStation(scene: THREE.Scene, obstacles: Obstacles, random: () => nu
     const section = (distance: number, depth = 0) => frame.clone().multiply(new Matrix4().makeTranslation(0, distance, depth))
     const dock = index % 4 === 0
     hull.frame = section(126)
-    obstacles.box(hull.frame, 25, dock ? 31 : 22, dock ? 46 : 29)
     hull.box(ink, [0, 0, 0], [25.4, 19, 28])
     hull.box(iron, [0, 0, 0], [23.6, 22, 23])
     for (const side of [-1, 1]) {
@@ -182,17 +192,15 @@ function buildStation(scene: THREE.Scene, obstacles: Obstacles, random: () => nu
         hull.box(moon, arm(9, 29), [2.7, 3.8, 7], false, [0, 0, angle])
         hull.box(0x88ffda, arm(9, 32.6), [1.4, 3, .4], true, [0, 0, angle])
       }
-      obstacles.relays.push(new Vector3(0, 0, 34).applyMatrix4(hull.frame))
       for (let antenna = -1; antenna <= 1; antenna++) {
         const size = antenna === 0 ? 26 : 12
         hull.box(iron, [antenna * 5, 16 + size / 2, 0], [1.8, size, 2.2])
         hull.box(0xff481e, [antenna * 5, 16 + size, 0], [2, 2, 2], true)
       }
-      glow(scene, 0xff360c, 15, new Vector3(0, 42, 0).applyMatrix4(hull.frame).toArray())
+      glow(group, 0xff360c, 15 * stationScale, new Vector3(0, 42, 0).applyMatrix4(hull.frame).toArray())
     }
     if (index % 8 === 0) {
       hull.frame = section(67)
-      obstacles.box(hull.frame, 12, 100, 13)
       hull.box(iron, [0, 0, 0], [12, 100, 13])
       hull.box(ink, [0, 0, 0], [6, 100, 15])
       hull.box(blue, [0, 0, 0], [1, 100, 15.4], true)
@@ -202,7 +210,6 @@ function buildStation(scene: THREE.Scene, obstacles: Obstacles, random: () => nu
     }
   }
   hull.frame = base
-  obstacles.box(base, 49, 50, 148)
   hull.cylinder(iron, [0, 0, 0], 24, 146, false, 12)
   for (let index = -3; index <= 3; index++) {
     const width = index === 0 ? 41 : 32 - Math.abs(index) * 2
@@ -213,7 +220,7 @@ function buildStation(scene: THREE.Scene, obstacles: Obstacles, random: () => nu
   hull.cylinder(ink, [0, 0, 74], 21, 7, false, 12)
   hull.cylinder(0xff5013, [0, 0, 78], 14, 2, true, 12)
   hull.cylinder(0xffedb8, [0, 0, 79], 9, 2, true, 12)
-  glow(scene, 0xff5912, 84 * stationScale, new Vector3(0, 0, 84).applyMatrix4(base).toArray())
+  glow(group, 0xff5912, 84 * stationScale, new Vector3(0, 0, 84).applyMatrix4(base).toArray())
   const assembly = hull.build(plateMetal())
   const skin = assembly.children[0] as THREE.Mesh
   const position = skin.geometry.getAttribute('position')
@@ -225,10 +232,15 @@ function buildStation(scene: THREE.Scene, obstacles: Obstacles, random: () => nu
       (up > Math.max(across, depth) ? position.getZ(index) : position.getY(index)) / 19)
   }
   skin.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2))
-  scene.add(assembly)
+  group.add(assembly)
+  group.traverse(child => {
+    if (child instanceof THREE.Mesh || child instanceof THREE.Sprite) child.material.fog = false
+  })
+  scene.add(group)
 }
 
-export function orbit(scene: THREE.Scene) {
+/** Level 1: holding the approach lane, with the station looming ahead. */
+export function approach(scene: THREE.Scene) {
   MathUtils.seededRandom(814)
   const random = () => MathUtils.seededRandom()
   const obstacles = new Obstacles()
@@ -239,7 +251,7 @@ export function orbit(scene: THREE.Scene) {
   const rim = new THREE.DirectionalLight(0x649cff, 2.1)
   rim.position.set(2, 1, -5)
   scene.add(sun, rim, new THREE.HemisphereLight(0xc8deff, 0x655b97, 1.42))
-  buildStation(scene, obstacles, random)
+  buildStation(scene, random)
   const belt = new Hull()
   const stone = (center: THREE.Vector3, radius: number) => {
     const rock = new THREE.IcosahedronGeometry(radius, radius > 8 ? 1 : 0)
@@ -260,8 +272,9 @@ export function orbit(scene: THREE.Scene) {
     const angle = random() * tau, radius = 320 + random() * 540
     const center = new Vector3(Math.cos(angle) * radius, (random() - .5) * 340, Math.sin(angle) * radius)
     center.y += center.x * .31 - 52
-    if (center.distanceTo(station) > 190 * stationScale) stone(center, 1.2 + random() ** 5 * 24)
+    if (center.distanceTo(arena) > 190 * arenaScale) stone(center, 1.2 + random() ** 5 * 24)
   }
   scene.add(belt.build())
-  return { sky, obstacles }
+  const drift = new Drift(scene, obstacles, random)
+  return { sky, obstacles, drift }
 }

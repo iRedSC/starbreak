@@ -57,7 +57,7 @@ export class Screen {
   private renderer: THREE.WebGLRenderer
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas })
+    this.renderer = new THREE.WebGLRenderer({ canvas, logarithmicDepthBuffer: true })
   }
 
   resize(width: number, height: number) {

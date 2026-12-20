@@ -3,7 +3,7 @@ import {
   MathUtils, Mesh, PerspectiveCamera, Quaternion, Scene, Sprite, Vector3,
 } from 'three'
 import { fighter } from './models'
-import { Obstacles, station } from './orbit'
+import { arena, Obstacles } from './orbit'
 import { Sound } from './sound'
 import { Rebounds } from './rebounds'
 
@@ -17,8 +17,8 @@ const slamSpeed = 280
 const slamThrow = .55
 /** How fast surplus speed from a drill or slam bleeds back down to boost speed. */
 const overdriveBleed = 120
-const rollRate = Math.PI * 2 * 3.2
-const rollBrake = 90
+const rollRate = Math.PI * 2 * 4
+const rollBrake = 140
 const refillTime = 3
 export const drillReach = drillSpeed * drillDuration
 const maxLives = 5
@@ -153,7 +153,7 @@ export class Flight {
   readonly velocity = new Vector3()
   readonly rotation = new Quaternion()
   readonly forward = new Vector3(0, 0, -1)
-  readonly camera = new PerspectiveCamera(64, 1, .16, 4000)
+  readonly camera = new PerspectiveCamera(64, 1, .16, 9000)
   readonly cameraArm = new Vector3()
   private bank = 0
   private pitch = 0
@@ -342,7 +342,7 @@ export class Flight {
       }
       this.velocity.clampLength(0, Math.max(cruise, carry))
     }
-    const home = station.clone().sub(this.position)
+    const home = arena.clone().sub(this.position)
     this.returning = home.length() > 780
     if (this.returning) this.velocity.lerp(home.normalize().multiplyScalar(maxSpeed), 1 - Math.exp(-delta * 9))
     this.velocity.clampLength(0, this.ceiling)
