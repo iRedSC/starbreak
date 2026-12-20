@@ -93,7 +93,7 @@ function dimOutsideNebula(stars: THREE.BufferGeometry, path: string) {
       light[index] = .2126 * pixels[index * 4] + .7152 * pixels[index * 4 + 1] + .0722 * pixels[index * 4 + 2]
     }
     const ranked = Float32Array.from(light).sort()
-    const empty = ranked[Math.floor(ranked.length * .5)], gas = ranked[Math.floor(ranked.length * .88)]
+    const empty = ranked[Math.floor(ranked.length * .65)], gas = ranked[Math.floor(ranked.length * .93)]
     const position = stars.getAttribute('position'), color = stars.getAttribute('color')
     const direction = new Vector3()
     for (let index = 0; index < position.count; index++) {
@@ -102,7 +102,7 @@ function dimOutsideNebula(stars: THREE.BufferGeometry, path: string) {
       const u = ((Math.atan2(direction.z, direction.x) + Math.PI / 2) / tau % 1 + 1) % 1
       const v = Math.acos(MathUtils.clamp(direction.y, -1, 1)) / Math.PI
       const sample = light[Math.min(height - 1, Math.floor(v * height)) * width + Math.min(width - 1, Math.floor(u * width))]
-      const brightness = .1 + .9 * MathUtils.smoothstep(sample, empty, gas)
+      const brightness = .03 + .97 * MathUtils.smoothstep(sample, empty, gas) ** 1.6
       color.setXYZ(index, brightness, brightness, brightness)
     }
     color.needsUpdate = true
