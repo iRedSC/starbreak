@@ -11,6 +11,9 @@ import { Pickups } from './pickups'
 const { Vector3 } = THREE
 
 const boltSpeed = 355
+/** Bugs inside this take a hit from a slam; bolts are erased only inside the smaller radius. */
+const slamReach = 95
+const slamClear = 70
 const boltRange = 620
 const tracer = new THREE.Group()
 const streak = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, -.5)
@@ -145,7 +148,8 @@ export class Combat {
   private destroy(target: Raider, method: 'laser' | 'drill') {
     const drilled = method === 'drill'
     this.hit = this.kill = 1
-    this.pauseFrame = drilled ? .066 : .042
+    this.pauseFrame = Math.max(this.pauseFrame, drilled ? .095 : .042)
+    if (drilled) this.pilot.impact(1)
     this.sound.play('kill')
     this.combo = this.chainTime > 0 ? Math.min(8, this.combo + 1) : 1
     this.chainTime = 3.2
@@ -156,6 +160,21 @@ export class Combat {
     if (this.defeated % 4 === 0) this.pickups.drop('repair', target.position)
     if (this.locked === target) this.locked = null
     if (this.drillTarget === target) this.drillTarget = null
+  }
+
+  private slam(center: THREE.Vector3) {
+    this.pauseFrame = Math.max(this.pauseFrame, .14)
+    this.effects.burst(center, this.pilot.camera.quaternion, slamReach)
+    for (const bolt of this.barrage.clear(center, slamClear)) this.effects.spray(bolt, 8, .7)
+    for (const enemy of [...this.enemies]) {
+      if (enemy.position.distanceTo(center) > slamReach) continue
+      this.hit = 1
+      if (enemy.strike()) this.destroy(enemy, 'drill')
+      else {
+        this.effects.breakWing(enemy)
+        this.effects.spray(enemy.position, 14, .8)
+      }
+    }
   }
 
   private checkDrill() {
@@ -186,6 +205,8 @@ export class Combat {
     this.trackingHeld = tracking
     this.pilot.update(input, this.locked?.position ?? null, delta)
     this.pilot.follow(delta, this.elapsed)
+    const slam = this.pilot.takeSlam()
+    if (slam) this.slam(slam)
     for (let index = this.enemies.length - 1; index >= 0; index--) {
       const enemy = this.enemies[index]
       enemy.advance(this.elapsed, delta, this.pilot, this.obstacles)

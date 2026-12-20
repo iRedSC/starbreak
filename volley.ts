@@ -79,6 +79,18 @@ export class Barrage {
     }
   }
 
+  /** Erase every bolt within `radius` of `center` and return where each one was. */
+  clear(center: THREE.Vector3, radius: number) {
+    const erased: THREE.Vector3[] = []
+    this.bolts = this.bolts.filter(bolt => {
+      if (bolt.mesh.position.distanceTo(center) > radius) return true
+      this.group.remove(bolt.mesh)
+      erased.push(bolt.mesh.position)
+      return false
+    })
+    return erased
+  }
+
   private advance(delta: number, pilot: Flight) {
     let frontIncoming = false
     const offset = new Vector3()

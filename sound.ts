@@ -5,6 +5,7 @@ export type SoundEvent =
   | 'hurt'
   | 'boost'
   | 'rebound'
+  | 'slam'
   | 'drill'
   | 'wave'
   | 'lost'
@@ -203,6 +204,12 @@ export class Sound {
       case 'rebound':
         thump(graph, { from: 65, to: 175, start: now, length: 0.23, peak: 0.19 });
         grit(graph, { from: 1700, to: 200, start: now, length: 0.38, peak: 0.14 }, 'lowpass', 0.8);
+        break;
+      case 'slam':
+        thump(graph, { from: 95, to: 24, start: now, length: 0.7, peak: 0.3 });
+        thump(graph, { from: 48, to: 180, start: now + 0.05, length: 0.28, peak: 0.16 });
+        grit(graph, { from: 2600, to: 90, start: now, length: 0.9, peak: 0.2 }, 'lowpass', 0.7);
+        grit(graph, { from: 700, to: 200, start: now + 0.08, length: 0.35, peak: 0.12 }, 'bandpass', 1.1);
         break;
       case 'boost':
         grit(graph, { from: 250, to: 900, start: now, length: 0.5, peak: 0.1 * roll }, 'lowpass', 0.7);

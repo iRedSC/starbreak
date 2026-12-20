@@ -12,7 +12,13 @@ const maxSpeed = 165
 const forwardCruise = 110
 const strafeCruise = 66
 export const drillSpeed = 220
-const drillDuration = .43
+const drillDuration = .62
+const slamSpeed = 280
+const slamThrow = .55
+/** How fast surplus speed from a drill or slam bleeds back down to boost speed. */
+const overdriveBleed = 120
+const rollRate = Math.PI * 2 * 3.2
+const rollBrake = 90
 const refillTime = 3
 export const drillReach = drillSpeed * drillDuration
 const maxLives = 5
@@ -158,6 +164,13 @@ export class Flight {
   private cameraLead = new Vector3()
   private spin = 0
   private drillDirection = new Vector3()
+  private ceiling = maxSpeed
+  private roll = 0
+  private rolling = 0
+  private rollStop = 0
+  private drillGlow = 0
+  private punch = 0
+  private slamAt: Vector3 | null = null
   denied = 0
   private skimDelay = 0
   private speedEffect = 0
@@ -225,6 +238,19 @@ export class Flight {
   get boosting() { return this.surge > 0 }
   get speedFraction() { return Math.min(1, this.velocity.length() / maxSpeed) }
 
+  /** Where a slam happened this frame, handed over exactly once. */
+  takeSlam() {
+    const at = this.slamAt
+    this.slamAt = null
+    return at
+  }
+
+  /** Kick the camera for a drill kill. */
+  impact(strength: number) {
+    this.shake = Math.max(this.shake, .18 * strength)
+    this.punch = Math.max(this.punch, strength)
+  }
+
   private spendBoost() {
     if (!this.cells) return false
     this.cells = ([0, 0, 1, 2] as const)[this.cells]
@@ -237,7 +263,12 @@ export class Flight {
         this.denied = .28
         return
       }
-      if (!this.drilling) this.drillDirection.copy(this.forward)
+      if (!this.drilling) {
+        this.drillDirection.copy(this.forward)
+        this.ceiling = Math.max(this.ceiling, drillSpeed)
+        this.shake = Math.max(this.shake, .12)
+        this.punch = Math.max(this.punch, .6)
+      }
       this.spin += drillDuration
       if (tap === 0) this.sound.play('drill')
     }
@@ -251,6 +282,8 @@ export class Flight {
     this.skim = Math.max(0, this.skim - delta * 1.6)
     this.rebound = Math.max(0, this.rebound - delta * 2.5)
     this.spin = Math.max(0, this.spin - delta)
+    this.punch = Math.max(0, this.punch - delta * 3.2)
+    if (!this.drilling) this.ceiling = Math.max(maxSpeed, this.ceiling - overdriveBleed * delta)
     if (this.cells < 3) {
       this.recharge += delta
       if (this.recharge >= refillTime) {
@@ -289,16 +322,16 @@ export class Flight {
     const steering = wanted.lengthSq() > .01
     this.braking = !this.drilling && input.held('KeyF')
     if (this.drilling) {
-      this.velocity.copy(this.drillDirection).multiplyScalar(drillSpeed)
+      this.velocity.copy(this.drillDirection).multiplyScalar(this.ceiling)
     } else if (this.braking) {
       this.velocity.setLength(Math.max(0, this.velocity.length() - 255 * delta))
     } else if (boost && this.spendBoost()) {
-      this.velocity.copy(boost).applyQuaternion(this.rotation).setLength(maxSpeed)
+      this.velocity.copy(boost).applyQuaternion(this.rotation).setLength(Math.max(maxSpeed, this.velocity.length()))
       this.surge = .24
       this.sound.play('boost')
     } else {
       if (boost) this.denied = .28
-      const speed = Math.min(maxSpeed, this.velocity.length())
+      const speed = Math.min(this.ceiling, this.velocity.length())
       const cruise = thrust ? forwardCruise : strafeCruise
       const carry = speed > forwardCruise && !this.boosting ? Math.max(forwardCruise, speed - delta * 24) : speed
       const acceleration = MathUtils.lerp(132, 105, Math.min(1, speed / strafeCruise))
@@ -312,20 +345,30 @@ export class Flight {
     const home = station.clone().sub(this.position)
     this.returning = home.length() > 780
     if (this.returning) this.velocity.lerp(home.normalize().multiplyScalar(maxSpeed), 1 - Math.exp(-delta * 9))
-    this.velocity.clampLength(0, this.drilling ? drillSpeed : maxSpeed)
+    this.velocity.clampLength(0, this.ceiling)
     if (this.velocity.lengthSq() < .01) this.velocity.setScalar(0)
     const speed = this.velocity.length()
     this.position.addScaledVector(this.velocity, delta)
     const gap = this.obstacles.repel(this.position, this.velocity, 2.3)
     if (gap < 2.3 && speed - this.velocity.length() > 25) this.damage()
     else if (gap > 2.3 && gap < 10 && speed > 57) this.graze()
-    if (this.rebounds.update(this.position, this.velocity, wanted, delta)) {
-      this.spin = 0
-      this.velocity.setLength(maxSpeed)
+    const contact = this.rebounds.update(this.position, this.velocity, wanted, this.drilling, delta)
+    if (contact?.kind === 'slam') {
+      this.drillDirection.copy(this.velocity)
+      this.ceiling = slamSpeed
+      this.spin = slamThrow
+      this.velocity.multiplyScalar(slamSpeed)
       this.cells = 3
       this.recharge = 0
       this.rebound = 1
-      this.surge = .24
+      this.shake = .5
+      this.punch = 1.6
+      this.slamAt = contact.center.clone()
+      this.sound.play('slam')
+    } else if (contact) {
+      this.spin = 0
+      this.velocity.multiplyScalar(Math.max(forwardCruise, speed))
+      this.rebound = .5
       this.shake = .14
       this.sound.play('rebound')
     }
@@ -336,14 +379,36 @@ export class Flight {
     this.sound.engine(this.speedFraction, this.boosting, this.drifting)
   }
 
+  /** Spin at full rate while drilling, then brake smoothly so the roll ends level instead of snapping. */
+  private spinDown(delta: number) {
+    const turn = Math.PI * 2
+    if (this.drilling) {
+      this.rolling = rollRate
+      this.rollStop = 0
+    } else if (this.rolling > 0) {
+      if (!this.rollStop) this.rollStop = Math.ceil((this.roll + this.rolling ** 2 / (2 * rollBrake)) / turn) * turn
+      const left = this.rollStop - this.roll
+      this.rolling = left > 1e-3 ? Math.min(this.rolling, Math.sqrt(2 * rollBrake * left)) : 0
+    }
+    this.roll += this.rolling * delta
+    if (!this.drilling && this.rollStop && (this.rolling === 0 || this.roll >= this.rollStop)) {
+      this.roll = 0
+      this.rolling = 0
+      this.rollStop = 0
+    }
+  }
+
   follow(delta: number, time: number) {
     const { camera, position, rotation, model } = this
     const bob = Math.sin(time * 1.82) * .054
-    const roll = this.spin / drillDuration * Math.PI * 6
+    this.spinDown(delta)
+    const roll = this.roll
     model.ship.position.copy(position)
     model.ship.position.y += bob
     model.ship.quaternion.copy(rotation).multiply(new Quaternion().setFromEuler(new Euler(this.pitch + .074, this.yaw, this.bank + roll + bob * .29, 'YXZ')))
-    model.drill.visible = this.drilling
+    this.drillGlow = this.drilling ? Math.min(1, this.drillGlow + delta * 14) : Math.max(0, this.drillGlow - delta * 3.2)
+    model.drill.visible = this.drillGlow > 0
+    model.drill.scale.set(this.drillGlow, this.drillGlow, .4 + this.drillGlow * .6)
     const guarded = this.immune > 0 && this.livesLeft > 0
     model.guard.visible = guarded
     if (guarded) model.guard.material.opacity = (.16 + Math.sin(time * 6) * .03) * Math.min(1, this.immune / .3)
@@ -365,7 +430,7 @@ export class Flight {
       camera.position.add(new Vector3().randomDirection().multiplyScalar(this.shake))
       this.shake *= Math.exp(-delta * 8)
     }
-    camera.fov = 64 + this.speedEffect * 12 + this.drive * 3
+    camera.fov = 64 + this.speedEffect * 12 + this.drive * 3 + this.punch * 6
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
   }

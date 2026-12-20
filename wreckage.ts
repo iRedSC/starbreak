@@ -18,7 +18,7 @@ const ripple = new RingGeometry(.955, 1, 32)
 const capacity = 640
 type Chip = { position: Vector3, velocity: Vector3, rotation: Quaternion, color: Color, size: number, life: number }
 type Fragment = { body: Object3D, velocity: Vector3, spin: number, life: number }
-type Shock = { flash: Group, ring: Mesh<RingGeometry, MeshBasicMaterial>, age: number, power: number }
+type Shock = { flash: Group, ring: Mesh<RingGeometry, MeshBasicMaterial>, age: number, power: number, glare: number }
 
 export class Wreckage extends Group {
   private batch = new InstancedMesh(shards, unlit, capacity)
@@ -58,23 +58,36 @@ export class Wreckage extends Group {
 
   explode(enemy: Raider, facing: Quaternion, drilled: boolean) {
     while (enemy.fins.length) this.breakWing(enemy)
-    const power = drilled ? 1.25 : 1
-    this.spray(enemy.position, drilled ? 48 : 34, power)
+    const power = drilled ? 1.55 : 1
+    this.spray(enemy.position, drilled ? 64 : 34, power)
     const flash = flare.clone()
     flash.position.copy(enemy.position)
     const ring = new Mesh(ripple, new MeshBasicMaterial({ color: drilled ? 0x71fcff : 0xffbd65, transparent: true, depthWrite: false, blending: AdditiveBlending }))
     ring.position.copy(enemy.position)
     ring.quaternion.copy(facing)
     this.add(flash, ring)
-    this.shocks.push({ flash, ring, power, age: 0 })
+    this.shocks.push({ flash, ring, power, age: 0, glare: power })
+  }
+
+  /** A big shock ring whose final radius matches `radius`. */
+  burst(center: Vector3, facing: Quaternion, radius: number) {
+    const power = radius / 49
+    this.spray(center, 70, 1.6)
+    const flash = flare.clone()
+    flash.position.copy(center)
+    const ring = new Mesh(ripple, new MeshBasicMaterial({ color: 0x5bffd0, transparent: true, depthWrite: false, blending: AdditiveBlending }))
+    ring.position.copy(center)
+    ring.quaternion.copy(facing)
+    this.add(flash, ring)
+    this.shocks.push({ flash, ring, power, age: 0, glare: 1.2 })
   }
 
   update(delta: number) {
     for (let index = this.shocks.length - 1; index >= 0; index--) {
       const shock = this.shocks[index]
       shock.age += delta
-      const progress = Math.min(1, shock.age / .38)
-      shock.flash.scale.setScalar(shock.power * Math.max(0, 1 - progress * 1.4) ** 2)
+      const progress = Math.min(1, shock.age / (.38 + (shock.power - 1) * .12))
+      shock.flash.scale.setScalar(shock.glare * Math.max(0, 1 - progress * 1.4) ** 2)
       shock.ring.scale.setScalar(shock.power * (6 + 43 * (1 - (1 - progress) ** 3)))
       shock.ring.material.opacity = (1 - progress) ** 2
       if (progress < 1) continue
