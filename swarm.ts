@@ -1,6 +1,6 @@
 import { MathUtils, Quaternion, Vector3 } from 'three'
 import { glow, swarm, warpTrail } from './models'
-import { arenaFrame, type Obstacles } from './orbit'
+import { hauler, type Obstacles } from './orbit'
 import { drillSpeed, type Flight } from './flight'
 
 type Species = keyof typeof swarm
@@ -10,11 +10,28 @@ const transitTime = .94
 type Transit = { trail: typeof warpTrail, axis: Quaternion, offset: Vector3, landing: number }
 const tau = Math.PI * 2
 const phrase = 8.4
+/**
+ * Everything below is laid out in the freighter's own space: +X is the hangar side facing the
+ * spawn, +Y is up out of the spine, the bow is toward -Z. The hull spans about ±67 X, -37..57 Y, ±210 Z.
+ */
+const haulerTurn = new Quaternion().setFromRotationMatrix(hauler)
+const onHauler = (x: number, y: number, z: number) => new Vector3(x, y, z).applyMatrix4(hauler)
+
+/** Opening formation perched in a line above the spine, silhouetted against the sky. */
 const formation: [Species, number, number, number, -1 | 1][] = [
-  ['wasp', -32, 18, -166, 1], ['beetle', 68, 12, -179, 1],
-  ['moth', -112, 64, -228, -1], ['wasp', -91, 30, -187, -1],
-  ['moth', -53, 71, -235, 1], ['beetle', -71, -23, -185, -1],
+  ['wasp', 34, 104, -60, 1], ['beetle', 40, 96, 95, 1],
+  ['moth', 14, 132, -150, -1], ['wasp', 34, 122, 25, -1],
+  ['moth', 14, 136, 150, 1], ['beetle', 44, 92, -155, -1],
 ]
+
+/**
+ * One lap around the hull: a low pass along the near (hangar) face, up around the bow,
+ * back over the top of the spine, and down around the stern. Never hides behind the ship.
+ */
+function hullLap(angle: number, out: Vector3) {
+  return out.set(49 + 69 * Math.cos(angle), 47.5 - 57.5 * Math.cos(angle), -265 * Math.sin(angle))
+}
+const lapAhead = new Vector3(), lapOut = new Vector3()
 
 function formationOffset(time: number, species: 'wasp' | 'moth', side: number, out: Vector3) {
   const beat = time * tau / phrase
@@ -28,7 +45,8 @@ function formationOffset(time: number, species: 'wasp' | 'moth', side: number, o
   out.x += (wasp ? 33 : 30) * open + side * ((wasp ? 26 : 9) * Math.sin(angle * 2) - 30 * open)
   out.y += side * (wasp ? 32 : 39) * lift - (wasp ? 19 : 27) * open
   out.z += (wasp ? 14 : 19) * open + side * 23 * lift
-  return out
+  // Authored as (lateral, vertical, toward-viewer); on the hull that is (toward-viewer, vertical, along-spine).
+  return out.set(out.z, out.y, out.x).applyQuaternion(haulerTurn)
 }
 
 class StationRun {
@@ -48,9 +66,14 @@ class StationRun {
     const sweep = (this.clock - curling * .88) * (glide ? .74 : .46)
     const arc = glide ? .51 * Math.sin(sweep) : sweep * (this.path === 'patrol' ? .72 : 1)
     const angle = this.phase + this.direction * (arc + .23 * Math.sin(curl))
-    const radius = 141 + (glide ? 26 * Math.sin(2 * sweep) : 0) + 26 * (1 - Math.cos(curl))
-    const depth = 57 + 9 * Math.sin(angle * 3) + (glide ? 31 * (1 - Math.cos(sweep)) : 0) + 16 * (1 - Math.cos(curl))
-    return out.set(radius * Math.cos(angle), radius * Math.sin(angle), depth).applyMatrix4(arenaFrame)
+    hullLap(angle, out)
+    const ahead = hullLap(angle + .01 * this.direction, lapAhead).sub(out).normalize()
+    const outward = lapOut.set(out.x, out.y - 15, 0).normalize()
+    // Entry loop-the-loop, rolling outward away from the hull so it never clips the ship.
+    const loop = 34
+    out.addScaledVector(ahead, loop * Math.sin(curl)).addScaledVector(outward, loop * (1 - Math.cos(curl)))
+    const swell = 9 * Math.sin(angle * 3) + (glide ? 26 * Math.sin(2 * sweep) + 16 * (1 - Math.cos(sweep)) : 0)
+    return out.addScaledVector(outward, swell).applyMatrix4(hauler)
   }
 
   start() { return this.route(new Vector3()) }
@@ -239,7 +262,7 @@ export class Raider {
 }
 
 export function createSwarm() {
-  const enemies = formation.map(([species, across, height, depth, side], index) => new Raider(species, index, new Vector3(across, height, depth), side))
+  const enemies = formation.map(([species, x, y, z, side], index) => new Raider(species, index, onHauler(x, y, z), side))
   for (const phase of [3.34, 3.55]) {
     const run = new StationRun(phase, 1, 'patrol')
     enemies.push(new Raider('wasp', enemies.length, run.start(), 1, run))
@@ -275,7 +298,9 @@ export class Reinforcements {
     if (this.exhausted || active >= 16 || (time < this.next && !early)) return
     const direction = this.wing % 2 ? -1 : 1
     const species = wings[this.wing][this.member]
-    const run = new StationRun(direction > 0 ? 2.61 : 4.28, direction, species === 'wasp' ? 'dive' : 'glide')
+    // Wasps lap the whole hull; moths sweep back and forth along the near face, one half each.
+    const glide = species !== 'wasp'
+    const run = new StationRun(glide ? direction * .45 : direction > 0 ? 2.61 : 4.28, direction, glide ? 'glide' : 'dive')
     const enemy = new Raider(species, this.openingSize + this.launched++, run.start(), this.member % 2 ? -1 : 1, species === 'beetle' ? undefined : run)
     const spread = (this.member % 3 - 1) * .19
     enemy.beamIn(time, new Vector3(-.59 + spread, -direction * (.19 + spread * .5), -1).normalize())

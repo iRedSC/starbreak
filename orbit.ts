@@ -297,7 +297,7 @@ function buildStation(scene: THREE.Scene, random: () => number) {
 }
 
 /** The freighter you defend, broadside to the spawn with its hangar side facing you; the swarm loops around it. */
-const hauler = new Matrix4().compose(arena, new Quaternion().setFromRotationMatrix(tilt.clone().multiply(new Matrix4().makeRotationY(-Math.PI / 2))), new Vector3(1, 1, 1))
+export const hauler = new Matrix4().compose(arena, new Quaternion().setFromRotationMatrix(tilt.clone().multiply(new Matrix4().makeRotationY(-Math.PI / 2))), new Vector3(1, 1, 1))
 /** Freighters parked around the distant station, relative to its center. */
 const parked: { offset: [number, number, number], heading: number, size: number }[] = [
   { offset: [-1650, 260, 420], heading: .5, size: 1.5 },
