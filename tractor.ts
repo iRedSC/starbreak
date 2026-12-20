@@ -9,12 +9,16 @@ const { Vector3 } = THREE
 
 /** The aim point chases you slower than your slowest strafe (66 m/s), so sidestepping always beats it. */
 export const sweepSpeed = 56
+/** The open beam keeps sweeping after you, slower than the sighting laser because it is so much wider. */
+const pullSweep = 34
 const aimLimit = 4.5
 const lockTime = .8
-const pullTime = 1.1
+const pullTime = 4.2
+const closeTime = .7
 const restTime = 3.4
 const lostSightRest = 1.2
 const firstAim = 1.5
+const humEvery = 1
 /** The beam is a cone: this wide at the fly, growing by `coneSpread` for every unit of distance. */
 const coneNeck = 5
 const coneSpread = .17
@@ -22,6 +26,10 @@ const coneWidth = (distance: number) => coneNeck + coneSpread * distance
 const reach = 560
 const touch = 7
 const sweepStart = 62
+const orbitGap = 14
+const orbitRate = 1.4
+const orbitAcross = new THREE.Vector3(1, 0, 0)
+const orbitOver = new THREE.Vector3(0, .35, 1).normalize()
 
 /** Everything a fly's beam can be doing. Each stage carries only what is true during it. */
 export type Beam =
@@ -29,6 +37,8 @@ export type Beam =
   | { stage: 'aiming', spot: THREE.Vector3, until: number }
   | { stage: 'locking', spot: THREE.Vector3, until: number }
   | { stage: 'pulling', spot: THREE.Vector3, until: number }
+  /** The beam is shutting: still visible, shrinking, and harmless. */
+  | { stage: 'closing', spot: THREE.Vector3, until: number }
   | { stage: 'holding', captive: THREE.Object3D }
 
 export type Signal =
@@ -52,6 +62,8 @@ export function step(beam: Beam, signal: Signal): Beam {
     case 'locking':
       return time >= beam.until ? { stage: 'pulling', spot: beam.spot, until: time + pullTime } : beam
     case 'pulling':
+      return time >= beam.until ? { stage: 'closing', spot: beam.spot, until: time + closeTime } : beam
+    case 'closing':
       return time >= beam.until ? { stage: 'resting', until: time + restTime } : beam
     case 'holding':
       return beam
@@ -70,6 +82,8 @@ type Rig = {
   ray: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>
   tube: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>
   mark: THREE.Sprite
+  /** When the open beam's hum should next sound. */
+  hum: number
 }
 
 /** Runs every fly's laser sweep, warning, tractor pull, and the ship it carries off. */
@@ -86,21 +100,23 @@ export class Tractor {
     const tube = new THREE.Mesh(sleeve, new THREE.MeshBasicMaterial({ color: 0xa855ff, side: THREE.DoubleSide, ...additive }))
     const mark = glow(this.group, 0xff3b6b, 12, [0, 0, 0])
     this.group.add(ray, tube)
-    const rig: Rig = { beam: { stage: 'resting', until: time + firstAim }, ray, tube, mark }
+    const rig: Rig = { beam: { stage: 'resting', until: time + firstAim }, ray, tube, mark, hum: 0 }
     this.rigs.set(enemy, rig)
     return rig
   }
 
-  /** Call when a fly dies. Returns true when it was carrying your ship, which is then set free. */
+  /** Call when a fly dies. If it was carrying your ship, the ship is set free and its position returned. */
   release(enemy: Raider) {
     const rig = this.rigs.get(enemy)
-    if (!rig) return false
+    if (!rig) return null
     this.rigs.delete(enemy)
     this.group.remove(rig.ray, rig.tube, rig.mark)
     rig.ray.material.dispose()
     rig.tube.material.dispose()
     rig.mark.material.dispose()
-    return rig.beam.stage === 'holding'
+    if (rig.beam.stage !== 'holding') return null
+    this.group.remove(rig.beam.captive)
+    return rig.beam.captive.position.clone()
   }
 
   dispose() {
@@ -112,6 +128,11 @@ export class Tractor {
       if (enemy.species !== 'fly' || enemy.arriving) continue
       const rig = this.rigs.get(enemy) ?? this.adopt(enemy, time)
       const origin = enemy.emitter(this.origin)
+      const before = rig.beam
+      if (before.stage === 'holding') {
+        this.carry(rig, before.captive, enemy, origin, time)
+        continue
+      }
       const toPilot = this.offset.subVectors(pilot.position, origin)
       const range = toPilot.length()
       toPilot.normalize()
@@ -123,18 +144,21 @@ export class Tractor {
         if (sight.lengthSq() < .01) sight.set(1, 0, 0)
         sight.setLength(Math.random() < .5 ? sweepStart : -sweepStart).add(pilot.position)
       }
-      const before = rig.beam
-      if (before.stage === 'aiming') {
+      // The sighting laser and the open beam both chase you; the warning and the shutdown hold still.
+      const chase = before.stage === 'aiming' ? sweepSpeed : before.stage === 'pulling' ? pullSweep : 0
+      if (chase && (before.stage === 'aiming' || before.stage === 'pulling')) {
         const gap = this.offset.subVectors(pilot.position, before.spot)
-        before.spot.addScaledVector(gap, Math.min(1, sweepSpeed * delta / Math.max(gap.length(), 1e-6)))
+        before.spot.addScaledVector(gap, Math.min(1, chase * delta / Math.max(gap.length(), 1e-6)))
       }
       const onTarget = before.stage === 'aiming' && before.spot.distanceTo(pilot.position) < touch
-      let beam = step(before, { type: 'tick', time, sight, onTarget })
-      if (beam.stage !== before.stage) {
-        if (beam.stage === 'locking') sound.play('lock')
-        if (beam.stage === 'pulling') sound.play('tractor')
+      const beam = step(before, { type: 'tick', time, sight, onTarget })
+      if (beam.stage !== before.stage && beam.stage === 'locking') sound.play('lock')
+      if (beam.stage === 'pulling' && time >= rig.hum) {
+        rig.hum = time + humEvery
+        sound.play('tractor')
       }
-      if (beam.stage === 'holding' || beam.stage === 'resting') {
+      // A tick never starts a hold, so only resting is reachable here; naming both keeps the types honest.
+      if (beam.stage === 'resting' || beam.stage === 'holding') {
         rig.ray.visible = rig.tube.visible = rig.mark.visible = false
         enemy.focus = 0
         rig.beam = beam
@@ -146,27 +170,48 @@ export class Tractor {
         const along = this.offset.subVectors(pilot.position, origin).dot(direction)
         const aside = this.offset.addScaledVector(direction, -along).length()
         if (along > 0 && along < length && aside < coneWidth(along) && pilot.steal()) {
+          // Your ship is torn away at full size, from where you were, and swings into orbit around the fly.
           const ship = captive.clone()
-          ship.scale.setScalar(.8 / enemy.body.scale.x)
-          ship.position.set(0, -3.1, .3)
-          enemy.body.add(ship)
+          ship.position.copy(pilot.position)
+          this.group.add(ship)
           sound.play('capture')
-          beam = step(beam, { type: 'caught', captive: ship })
-          rig.ray.visible = rig.tube.visible = rig.mark.visible = false
+          rig.beam = step(beam, { type: 'caught', captive: ship })
+          rig.tube.visible = rig.mark.visible = false
           enemy.focus = 0
-          rig.beam = beam
           continue
         }
       }
       rig.beam = beam
       this.draw(rig, beam, origin, direction, length, time)
-      enemy.focus = beam.stage === 'aiming' ? .4 : 1
+      enemy.focus = beam.stage === 'aiming' || beam.stage === 'closing' ? .4 : 1
     }
+  }
+
+  /** Swings the captured ship around its captor on a tilted orbit, nose along its path, on a thin violet tether. */
+  private carry(rig: Rig, ship: THREE.Object3D, enemy: Raider, origin: THREE.Vector3, time: number) {
+    const angle = time * orbitRate
+    const radius = enemy.radius + orbitGap
+    const place = this.offset.copy(enemy.position)
+      .addScaledVector(orbitAcross, radius * Math.cos(angle))
+      .addScaledVector(orbitOver, radius * Math.sin(angle))
+    // It is hauled in from where it was caught rather than snapping onto the orbit.
+    ship.position.lerp(place, .12)
+    const ahead = this.aim.copy(orbitAcross).multiplyScalar(-Math.sin(angle)).addScaledVector(orbitOver, Math.cos(angle))
+    ship.lookAt(this.aim.copy(ship.position).sub(ahead))
+    ship.rotateZ(-.5)
+    const { ray } = rig
+    ray.visible = true
+    ray.material.color.set(0xb56bff)
+    ray.material.opacity = .45 + .15 * Math.sin(time * 11)
+    ray.position.copy(origin)
+    ray.lookAt(ship.position)
+    ray.scale.set(.3, .3, origin.distanceTo(ship.position))
   }
 
   private draw(rig: Rig, beam: Exclude<Beam, { stage: 'resting' | 'holding' }>, origin: THREE.Vector3, direction: THREE.Vector3, length: number, time: number) {
     const { ray, tube, mark } = rig
     const end = this.offset.copy(origin).addScaledVector(direction, length)
+    const width = coneWidth(length)
     ray.visible = true
     ray.position.copy(origin)
     ray.lookAt(end)
@@ -192,7 +237,7 @@ export class Tractor {
         ray.scale.set(1.4, 1.4, length)
         tube.visible = true
         tube.material.opacity = .05 + .12 * strobe
-        tube.scale.set(coneWidth(length) * charge, coneWidth(length) * charge, length)
+        tube.scale.set(width * charge, width * charge, length)
         mark.visible = true
         mark.scale.setScalar(26)
         break
@@ -203,9 +248,21 @@ export class Tractor {
         ray.scale.set(3.4, 3.4, length)
         tube.visible = true
         tube.material.opacity = .3 + .1 * Math.sin(time * 40)
-        tube.scale.set(coneWidth(length), coneWidth(length), length)
+        tube.scale.set(width, width, length)
         mark.visible = false
         break
+      case 'closing': {
+        // The beam winds down: the cone pinches shut and fades instead of blinking out.
+        const left = Math.max(0, (beam.until - time) / closeTime)
+        ray.material.color.set(0xc77dff)
+        ray.material.opacity = .9 * left
+        ray.scale.set(3.4 * left, 3.4 * left, length)
+        tube.visible = true
+        tube.material.opacity = .3 * left * left
+        tube.scale.set(width * left, width * left, length)
+        mark.visible = false
+        break
+      }
       default:
         beam satisfies never
     }

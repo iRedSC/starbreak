@@ -49,7 +49,7 @@ const specs: Record<PickupKind, PickupSpec> = {
     collect: (pilot) => pilot.rescue('A'),
     magnetRange: Infinity,
     lifetime: Infinity,
-    size: .8,
+    size: 1,
   },
 }
 

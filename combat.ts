@@ -220,7 +220,8 @@ export class Combat {
     this.effects.explode(target, this.pilot.camera.quaternion, drilled)
     target.dispose()
     this.enemies.splice(this.enemies.indexOf(target), 1)
-    if (this.tractor.release(target)) this.pickups.drop('rescue', target.position)
+    const freed = this.tractor.release(target)
+    if (freed) this.pickups.drop('rescue', freed)
     this.repairMeter += repairShare[this.pilot.lives]
     if (this.repairMeter >= 1) {
       this.repairMeter -= 1
