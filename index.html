@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#040a19" />
+  <title>Starbreak | Vesper Station</title>
+</head>
+<body data-mode="ready">
+  <canvas id="world" aria-label="Starbreak space combat"></canvas>
+  <div id="glass"></div>
+  <canvas id="radar"></canvas>
+  <header>
+    <div class="location">
+      <div class="tag"><i></i>SECTOR 01</div>
+      <h1>Vesper Station</h1>
+      <div class="objective"><svg viewBox="0 0 24 24"><path d="M1 4 9 8 7 13 3 11ZM23 4 15 8 17 13 21 11ZM12 6 16 14 12 21 8 14Z"/></svg><span id="count">08</span> HOSTILES</div>
+      <div class="wave" id="wave" role="progressbar" aria-label="Wave progress" aria-valuemin="0" aria-valuemax="46" aria-valuenow="0" aria-valuetext="Wave 01 of 08">
+        <span id="wave-label">Wave 01/08</span>
+        <div class="wave-track"><i id="wave-fill"></i></div>
+      </div>
+    </div>
+    <div class="score"><div class="label">Score</div><strong id="points">000000</strong><span id="chain"></span></div>
+    <nav>
+      <button id="controls" aria-label="Controls" title="Controls (H)"><svg viewBox="0 0 24 24"><rect x="1.5" y="5" width="21" height="14" rx="2"/><path d="M5 9h2m2 0h2m2 0h2m2 0h2M5 12h2m2 0h2m2 0h2m2 0h2M8 15.5h8"/></svg><span>Controls</span></button>
+      <button id="audio" aria-label="Mute" title="Mute (M)"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Z" fill="currentColor"/><path id="waves" d="M15 8q4 4 0 8m3-11q7 7 0 14"/><path id="cross" d="m16 9 6 6m0-6-6 6"/></svg></button>
+      <button id="pause" aria-label="Pause" title="Pause (P)"><svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z" fill="currentColor" stroke="none"/></svg></button>
+    </nav>
+  </header>
+  <section class="meter lives" id="lives" role="meter" aria-label="Lives" aria-valuemin="0" aria-valuemax="5" aria-valuenow="5">
+    <div class="ships" id="ships" aria-hidden="true">
+      <svg class="ship on" viewBox="0 0 24 24"><path id="fighter-icon" d="M12 1 15 10 21 15 22 11 23 21 16 18 15 21 9 21 8 18 1 21 2 11 3 15 9 10Z"/></svg>
+      <svg class="ship on" viewBox="0 0 24 24"><use href="#fighter-icon"/></svg>
+      <svg class="ship on" viewBox="0 0 24 24"><use href="#fighter-icon"/></svg>
+      <svg class="ship on" viewBox="0 0 24 24"><use href="#fighter-icon"/></svg>
+      <svg class="ship on" viewBox="0 0 24 24"><use href="#fighter-icon"/></svg>
+    </div>
+  </section>
+  <section class="meter boost">
+    <div class="reading"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M13 2 4 14h7l-1 8 10-13h-8l3-7z"/></svg>Boost<strong id="energy">3</strong></div>
+    <div class="cells" id="cells"><i></i><i></i><i></i></div>
+  </section>
+  <div id="launch"><b>❯❯</b> Click to engage <b>❮❮</b></div>
+  <div id="speed"><strong>0</strong> m/s<span></span></div>
+  <div id="overlay" hidden>
+    <main role="dialog" aria-modal="true" aria-labelledby="heading">
+      <div class="tag"><i></i>Starbreak</div>
+      <h2 id="heading"></h2>
+      <div id="bindings">
+        <div>Steer <kbd>Mouse / Arrows</kbd></div>
+        <div>Strafe <kbd>W A S D</kbd></div>
+        <div>Forward <kbd>Hold Shift</kbd></div>
+        <div>Slow reverse <kbd>Q / Ctrl</kbd></div>
+        <div>Boost <kbd>Space / Double-tap direction</kbd></div>
+        <div>Brake <kbd>Hold F</kbd></div>
+        <div>Spin drill <kbd>Right click / E</kbd></div>
+        <div>Fire <kbd>Left click / J</kbd></div>
+        <div>Track target <kbd>Hold R</kbd></div>
+        <div>Pause <kbd>P / Esc</kbd></div>
+      </div>
+      <div id="result"></div>
+      <div class="actions"><button id="resume">Resume</button><button id="restart">Restart</button></div>
+    </main>
+  </div>
+  <div id="touch">
+    <div id="stick"><div></div></div>
+    <button data-key="KeyQ">REV</button><button data-key="ShiftLeft">FWD</button>
+    <button data-key="Space">Boost</button><button data-key="KeyE">Drill</button>
+    <button data-key="KeyF">Brake</button><button data-key="KeyR">Lock</button><button data-key="KeyJ">Fire</button>
+  </div>
+  <script type="module" src="/main.ts"></script>
+</body>
+</html>

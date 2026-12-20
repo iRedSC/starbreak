@@ -1,0 +1,148 @@
+import * as THREE from 'three'
+import { glow } from './models'
+import type { Flight } from './flight'
+import type { Obstacles } from './orbit'
+import type { Raider } from './swarm'
+import type { Sound } from './sound'
+
+const { Vector3, Mesh, MeshBasicMaterial } = THREE
+const UP = new Vector3(0, 1, 0)
+
+const plasma = new Mesh(new THREE.IcosahedronGeometry(1.65, 1), new MeshBasicMaterial({ color: 0xfff5b0 }))
+plasma.add(new Mesh(new THREE.IcosahedronGeometry(2.32, 1), new MeshBasicMaterial({ color: 0xff230b, side: THREE.BackSide })))
+const tail = new Mesh(new THREE.ConeGeometry(2.15, 14, 8), new MeshBasicMaterial({ color: 0xff4019, transparent: true, opacity: .72, depthWrite: false, blending: THREE.AdditiveBlending }))
+tail.position.z = -7
+tail.rotation.x = -Math.PI / 2
+plasma.add(tail)
+glow(plasma, 0xff2008, 17, [0, 0, 1.9])
+glow(plasma, 0xffad22, 6, [0, 0, 2.3])
+
+type Bolt = { mesh: THREE.Mesh, velocity: THREE.Vector3, remaining: number }
+const windup = .48
+const speed = 205
+const impactRadius = 5.5
+
+function leadTime(offset: THREE.Vector3, velocity: THREE.Vector3, speed: number) {
+  const closing = speed * speed - velocity.lengthSq()
+  const radial = offset.dot(velocity)
+  const distanceSquared = offset.lengthSq()
+  const root = radial * radial + closing * distanceSquared
+  if (root <= 0) return 0
+  const approach = Math.sqrt(root) - radial
+  return approach > 0 ? Math.min(3.5, distanceSquared / approach) : 0
+}
+
+const memoryRate = 5
+
+function leadTurn(offset: THREE.Vector3, previous: THREE.Vector3, velocity: THREE.Vector3, speed: number) {
+  const axis = new Vector3().crossVectors(previous, velocity)
+  const rate = Math.min(2.4, axis.length() * memoryRate / Math.max(400, previous.lengthSq()))
+  if (rate < .16 || previous.dot(velocity) < 0) return null
+  const inward = axis.normalize().cross(velocity)
+  const aim = offset.clone()
+  for (let step = 0; step < 4; step++) {
+    const angle = rate * Math.min(2.6, aim.length() / speed)
+    aim.copy(offset).addScaledVector(velocity, Math.sin(angle) / rate).addScaledVector(inward, (1 - Math.cos(angle)) / rate)
+  }
+  return aim
+}
+
+export class Barrage {
+  private bolts: Bolt[] = []
+  private charging = new Map<Raider, number>()
+  private recentVelocity = new Vector3()
+  private ready = .24
+
+  constructor(private group: THREE.Group) {}
+
+  private fire(enemy: Raider, pilot: Flight, obstacles: Obstacles) {
+    const direction = pilot.position.clone().sub(enemy.position)
+    const aims = [direction]
+    if (enemy.species === 'beetle') {
+      const turn = leadTurn(direction, this.recentVelocity, pilot.velocity, speed)
+      if (turn) direction.copy(turn)
+      else direction.addScaledVector(pilot.velocity, leadTime(direction, pilot.velocity, speed))
+    } else if (enemy.species === 'moth') {
+      const side = new Vector3().crossVectors(direction, UP)
+      if (side.lengthSq() < .01) side.set(1, 0, 0)
+      side.setLength(Math.max(14, direction.length() * .15))
+      aims.push(direction.clone().add(side), direction.clone().sub(side))
+    }
+    for (const aim of aims) {
+      const reach = aim.length() + 120
+      const remaining = obstacles.distance(enemy.position, aim.normalize(), reach)
+      const mesh = plasma.clone()
+      mesh.position.copy(enemy.position)
+      mesh.lookAt(enemy.position.clone().add(aim))
+      this.group.add(mesh)
+      this.bolts.push({ mesh, velocity: aim.multiplyScalar(speed), remaining })
+    }
+  }
+
+  private advance(delta: number, pilot: Flight) {
+    let frontIncoming = false
+    const offset = new Vector3()
+    for (let index = this.bolts.length - 1; index >= 0; index--) {
+      const bolt = this.bolts[index]
+      const { mesh, velocity } = bolt
+      mesh.position.addScaledVector(velocity, delta)
+      bolt.remaining -= velocity.length() * delta
+      offset.subVectors(mesh.position, pilot.position)
+      const distance = offset.length()
+      if (bolt.remaining <= 0 || distance < impactRadius) {
+        if (bolt.remaining > 0) pilot.damage()
+        this.group.remove(mesh)
+        this.bolts.splice(index, 1)
+        continue
+      }
+      const closing = offset.dot(velocity) < 0
+      if (closing && offset.dot(pilot.forward) > 0) frontIncoming = true
+      if (!closing && distance < 11 && pilot.velocity.length() > 20 && pilot.lives > 0) pilot.graze()
+      mesh.visible = mesh.position.distanceToSquared(pilot.camera.position) > 49
+    }
+    return frontIncoming
+  }
+
+  update(time: number, delta: number, enemies: Raider[], pilot: Flight, obstacles: Obstacles, sound: Sound, pressure = 0) {
+    this.recentVelocity.lerp(pilot.velocity, 1 - Math.exp(-delta * memoryRate))
+    let frontIncoming = this.advance(delta, pilot)
+    const offset = new Vector3()
+    const eligible = (enemy: Raider) => {
+      offset.subVectors(enemy.position, pilot.position)
+      if (frontIncoming && offset.dot(pilot.forward) <= 0) return false
+      const distance = offset.length()
+      return distance > 42 && distance < 720 && obstacles.distance(pilot.position, offset.normalize(), distance) >= distance - 2
+    }
+    for (const [enemy, launch] of this.charging) {
+      if (!enemy.health || !eligible(enemy)) this.charging.delete(enemy)
+      else if (time >= launch) {
+        if (offset.dot(pilot.forward) > 0) frontIncoming = true
+        this.fire(enemy, pilot, obstacles)
+        sound.play('volley')
+        enemy.readyAt = time + 1.24 - pressure * .34
+        this.charging.delete(enemy)
+      }
+    }
+    if (time >= this.ready) {
+      let shooter: Raider | undefined
+      let priority = Infinity
+      for (const enemy of enemies) {
+        if (this.charging.has(enemy) || enemy.readyAt > time || !eligible(enemy)) continue
+        const rank = enemy.readyAt + (offset.dot(pilot.forward) > 0 ? 0 : 1000) - (enemy.diving ? .7 : 0)
+        if (rank < priority) {
+          priority = rank
+          shooter = enemy
+        }
+      }
+      if (shooter) {
+        this.charging.set(shooter, time + windup)
+        this.ready = time + .43 - pressure * .16
+      }
+    }
+    for (const enemy of enemies) {
+      const launch = this.charging.get(enemy)
+      const fraction = launch === undefined ? 0 : 1 - (launch - time) / windup
+      enemy.pose(time, pilot.position, THREE.MathUtils.clamp(fraction, 0, 1))
+    }
+  }
+}

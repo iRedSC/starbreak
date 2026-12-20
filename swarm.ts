@@ -1,0 +1,290 @@
+import { MathUtils, Quaternion, Vector3 } from 'three'
+import { glow, swarm, warpTrail } from './models'
+import { stationFrame, type Obstacles } from './orbit'
+import { drillSpeed, type Flight } from './flight'
+
+type Species = keyof typeof swarm
+const size = { wasp: 3.15, moth: 3.38, beetle: 3.8 }
+const durability = { wasp: 1, moth: 2, beetle: 3 } as const
+const transitTime = .94
+type Transit = { trail: typeof warpTrail, axis: Quaternion, offset: Vector3, landing: number }
+const tau = Math.PI * 2
+const phrase = 8.4
+const formation: [Species, number, number, number, -1 | 1][] = [
+  ['wasp', -32, 18, -166, 1], ['beetle', 68, 12, -179, 1],
+  ['moth', -112, 64, -228, -1], ['wasp', -91, 30, -187, -1],
+  ['moth', -53, 71, -235, 1], ['beetle', -71, -23, -185, -1],
+]
+
+function formationOffset(time: number, species: 'wasp' | 'moth', side: number, out: Vector3) {
+  const beat = time * tau / phrase
+  const wasp = species === 'wasp'
+  const progress = MathUtils.smoothstep(time % phrase, wasp ? .28 : 1.36, wasp ? 5.86 : 7.46)
+  const angle = tau * progress
+  const open = 1 - Math.cos(angle)
+  const lift = Math.sin(angle)
+  const swing = Math.sin(beat * 2)
+  out.set(19 * swing, 6 * Math.sin(beat * 4), 5 * swing)
+  out.x += (wasp ? 33 : 30) * open + side * ((wasp ? 26 : 9) * Math.sin(angle * 2) - 30 * open)
+  out.y += side * (wasp ? 32 : 39) * lift - (wasp ? 19 : 27) * open
+  out.z += (wasp ? 14 : 19) * open + side * 23 * lift
+  return out
+}
+
+class StationRun {
+  private clock = 0
+  private nextDive = 4.2
+  private pass: { heading: Vector3, remaining: number } | null = null
+
+  constructor(private phase: number, private direction: number, private path: 'patrol' | 'dive' | 'glide') {}
+
+  get diving() { return this.pass !== null }
+
+  private route(out: Vector3) {
+    const glide = this.path === 'glide'
+    const duration = glide ? 4.85 : 3.7
+    const curling = MathUtils.clamp(this.clock - .48, 0, duration)
+    const curl = tau * curling / duration
+    const sweep = (this.clock - curling * .88) * (glide ? .74 : .46)
+    const arc = glide ? .51 * Math.sin(sweep) : sweep * (this.path === 'patrol' ? .72 : 1)
+    const angle = this.phase + this.direction * (arc + .23 * Math.sin(curl))
+    const radius = 141 + (glide ? 26 * Math.sin(2 * sweep) : 0) + 26 * (1 - Math.cos(curl))
+    const depth = 57 + 9 * Math.sin(angle * 3) + (glide ? 31 * (1 - Math.cos(sweep)) : 0) + 16 * (1 - Math.cos(curl))
+    return out.set(radius * Math.cos(angle), radius * Math.sin(angle), depth).applyMatrix4(stationFrame)
+  }
+
+  start() { return this.route(new Vector3()) }
+
+  steer(position: Vector3, pilot: Flight, velocity: Vector3, delta: number) {
+    this.clock += delta
+    if (this.path === 'dive' && !this.pass && this.clock > this.nextDive) {
+      const approach = pilot.position.clone().sub(position)
+      const range = approach.length()
+      if (range > 95 && range < 710 && approach.dot(pilot.forward) < -range * .32) {
+        approach.addScaledVector(pilot.velocity, Math.min(1.1, range / 170))
+        this.pass = { remaining: (approach.length() + 75) / 170, heading: approach.setLength(170) }
+      }
+    }
+    if (this.pass) {
+      velocity.copy(this.pass.heading)
+      this.pass.remaining -= delta
+      if (this.pass.remaining <= 0) {
+        this.pass = null
+        this.nextDive = this.clock + 3.85
+      }
+    } else {
+      const limit = this.path === 'glide' ? 118 : 154
+      this.route(velocity).sub(position).multiplyScalar(1 / delta).clampLength(0, limit)
+    }
+  }
+}
+
+export class Raider {
+  readonly body
+  readonly position
+  private readonly start
+  readonly radius
+  readonly fins
+  private readonly jaws
+  private readonly velocity = new Vector3()
+  private readonly offset = new Vector3()
+  private readonly velocityTarget = new Vector3()
+  private readonly charge
+  private readonly scale
+  private integrity: 0 | 1 | 2 | 3
+  private shedDelay = 0
+  private transit: Transit | null = null
+  private braced = false
+  private bank = 0
+  private pitch = 0
+  flash = 0
+  readyAt: number
+
+  constructor(readonly species: Species, private index: number, start: Vector3, private side: -1 | 1, private run?: StationRun) {
+    this.body = swarm[species].clone()
+    this.integrity = durability[species]
+    this.fins = this.body.children.filter(part => part.name === 'fin')
+    this.jaws = this.body.children.filter(part => part.name === 'jaw')
+    this.charge = glow(this.body, 0xff7624, 12, [0, -.63, 3.94], 0)
+    this.scale = size[species] * (run ? 1.08 : 1)
+    this.radius = this.scale * (species === 'beetle' ? 4.2 : 5.1)
+    this.position = this.body.position.copy(start)
+    this.start = start
+    this.readyAt = index * .01
+  }
+
+  beamIn(time: number, direction: Vector3) {
+    const trail = warpTrail.clone()
+    const axis = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), direction)
+    const offset = direction.clone().multiplyScalar(1180)
+    this.position.copy(this.start).add(offset)
+    this.body.add(trail)
+    this.transit = { trail, axis, offset, landing: time + transitTime }
+    this.readyAt = this.transit.landing + .18
+  }
+
+  pose(time: number, eye: Vector3, charging = 0) {
+    this.body.lookAt(eye)
+    const bank = this.bank * (1 - .5 * charging)
+    this.body.rotateX(this.pitch)
+    if (this.species === 'wasp') {
+      this.body.rotateZ(bank + Math.sin(time * 4.5 + this.index) * .09)
+      const beat = Math.sin(time * 32 + this.index)
+      for (const fin of this.fins) {
+        fin.rotation.z = beat * .18 * fin.scale.x
+        fin.rotation.y = (this.diving ? 1.04 : .29 + beat * .53) * fin.scale.x
+      }
+      const twitch = Math.max(0, Math.sin(time * 5 + this.index)) ** 6
+      for (const jaw of this.jaws) jaw.rotation.z = (.09 + twitch * .24 + charging * .6 + (this.diving ? .45 : 0)) * jaw.scale.x
+    } else if (this.species === 'moth') {
+      this.body.rotateZ(bank * .67 + Math.sin(time * 1.4 + this.index) * .18)
+      const stroke = Math.sin(time * 5.3 - this.index * .38)
+      const fold = (.44 + .55 * stroke) * (1 - charging)
+      for (const fin of this.fins) {
+        fin.rotation.y = fold * fin.scale.x
+        fin.rotation.z = (.12 * stroke + .16 * charging) * fin.scale.x
+      }
+    } else {
+      this.braced = charging > 0
+      this.body.rotateZ(bank * .28)
+      for (const fin of this.fins) fin.rotation.z = charging * .23 * fin.scale.x
+      for (const jaw of this.jaws) jaw.rotation.z = (.15 - charging * .71) * jaw.scale.x
+    }
+    this.body.scale.setScalar(this.scale * (1 + this.flash * .12))
+    if (this.transit) {
+      const { trail, axis, landing } = this.transit
+      const remaining = landing - time
+      const strength = MathUtils.smoothstep(remaining, 0, .28) * MathUtils.smoothstep(transitTime - remaining, 0, .12)
+      trail.quaternion.copy(this.body.quaternion).invert().multiply(axis)
+      trail.scale.set(strength, strength, strength * remaining / transitTime).divideScalar(this.body.scale.x)
+    }
+    this.charge.material.opacity = Math.max(this.flash, charging, this.diving ? .7 : 0)
+  }
+
+  idle(time: number, eye: Vector3) {
+    this.position.y = this.start.y + 1.45 * Math.sin(time * .83 + this.index)
+    this.pose(time, eye)
+  }
+
+  get drillRadius() { return this.radius * .67 + 2.3 }
+  get diving() { return this.run?.diving ?? false }
+  get health() { return this.integrity }
+
+  strike() {
+    this.flash = 1
+    this.integrity = ([0, 0, 1, 2] as const)[this.integrity]
+    this.shedDelay = 0
+    return this.integrity === 0
+  }
+
+  shedding(delta: number) {
+    if (this.health === durability[this.species]) return false
+    this.shedDelay -= delta
+    if (this.shedDelay > 0) return false
+    this.shedDelay = this.health === 1 ? .045 : .095
+    return true
+  }
+
+  inDrillPath(origin: Vector3, forward: Vector3, reach: number) {
+    const offset = this.offset.subVectors(this.position, origin)
+    if (offset.dot(forward) < 0 || offset.length() > reach + this.drillRadius) return false
+    const relative = forward.clone().multiplyScalar(drillSpeed).sub(this.velocity)
+    const time = MathUtils.clamp(offset.dot(relative) / relative.lengthSq(), 0, reach / drillSpeed)
+    return offset.addScaledVector(relative, -time).length() < this.drillRadius
+  }
+
+  advance(time: number, delta: number, pilot: Flight, obstacles: Obstacles) {
+    const { position, velocity, offset } = this
+    this.flash = Math.max(0, this.flash - delta * 8)
+    if (this.transit) {
+      const remaining = Math.max(0, this.transit.landing - time) / transitTime
+      position.copy(this.start).addScaledVector(this.transit.offset, remaining ** 2)
+      velocity.copy(this.transit.offset).multiplyScalar(-2 * remaining / transitTime)
+      if (remaining > 0) return
+      this.transit.trail.removeFromParent()
+      this.transit = null
+    }
+    if (this.run) {
+      this.run.steer(position, pilot, velocity, delta)
+    } else if (this.species === 'beetle') {
+      const phase = time * tau / phrase + (this.side < 0 ? Math.PI : 0)
+      const radius = 184 + 18 * Math.sin(phase)
+      offset.subVectors(pilot.position, position)
+      const distance = offset.length()
+      const radial = MathUtils.clamp((distance - radius) * 1.45, -52, 95)
+      const lateral = this.velocityTarget.set(Math.sin(phase) * 36, Math.cos(phase) * 25, Math.cos(phase) * 32)
+      offset.normalize()
+      lateral.addScaledVector(offset, -lateral.dot(offset))
+      offset.multiplyScalar(radial).add(lateral)
+      if (this.braced) velocity.multiplyScalar(Math.exp(-delta * 7))
+      else velocity.lerp(offset, 1 - Math.exp(-delta * 2.4))
+    } else {
+      const speed = this.species === 'wasp' ? 164 : 110
+      formationOffset(time, this.species, this.side, offset)
+      velocity.copy(offset).add(this.start).sub(position).multiplyScalar(1 / delta).clampLength(0, speed)
+    }
+    position.addScaledVector(velocity, delta)
+    obstacles.repel(position, velocity, this.radius * .72)
+    const right = offset.subVectors(pilot.position, position)
+    right.set(right.z, 0, -right.x).normalize()
+    this.bank = MathUtils.damp(this.bank, MathUtils.clamp(-velocity.dot(right) * .008, -.83, .83), 6, delta)
+    this.pitch = MathUtils.damp(this.pitch, MathUtils.clamp(-velocity.y * .003, -.29, .29), 5, delta)
+  }
+
+  dispose() {
+    this.integrity = 0
+    this.body.removeFromParent()
+    this.charge.material.dispose()
+  }
+}
+
+export function createSwarm() {
+  const enemies = formation.map(([species, across, height, depth, side], index) => new Raider(species, index, new Vector3(across, height, depth), side))
+  for (const phase of [3.34, 3.55]) {
+    const run = new StationRun(phase, 1, 'patrol')
+    enemies.push(new Raider('wasp', enemies.length, run.start(), 1, run))
+  }
+  return enemies
+}
+
+const wings: Species[][] = [
+  ['wasp', 'wasp', 'wasp', 'wasp', 'wasp'],
+  ['beetle', 'moth', 'moth', 'beetle'],
+  ['wasp', 'wasp', 'moth', 'wasp', 'wasp', 'moth'],
+  ['beetle', 'wasp', 'beetle', 'wasp', 'beetle'],
+  ['wasp', 'wasp', 'wasp', 'moth', 'moth', 'wasp'],
+  ['beetle', 'moth', 'beetle', 'moth', 'beetle'],
+  ['wasp', 'wasp', 'beetle', 'wasp', 'moth', 'wasp', 'beetle'],
+]
+
+export class Reinforcements {
+  readonly total = wings.reduce((sum, wing) => sum + wing.length, 0)
+  readonly waveCount = 1 + wings.length
+  private wing = 0
+  private member = 0
+  private next = 3.6
+  private launched = 0
+  constructor(private openingSize: number) {}
+  get pending() { return this.total - this.launched }
+  get waveNumber() { return 1 + this.wing + Number(this.member > 0) }
+  get exhausted() { return this.wing === wings.length }
+  get pressure() { return this.wing / wings.length }
+
+  arrive(time: number, active: number) {
+    const early = active === 0 || (active <= 2 && this.member === 0)
+    if (this.exhausted || active >= 16 || (time < this.next && !early)) return
+    const direction = this.wing % 2 ? -1 : 1
+    const species = wings[this.wing][this.member]
+    const run = new StationRun(direction > 0 ? 2.61 : 4.28, direction, species === 'wasp' ? 'dive' : 'glide')
+    const enemy = new Raider(species, this.openingSize + this.launched++, run.start(), this.member % 2 ? -1 : 1, species === 'beetle' ? undefined : run)
+    const spread = (this.member % 3 - 1) * .19
+    enemy.beamIn(time, new Vector3(-.59 + spread, -direction * (.19 + spread * .5), -1).normalize())
+    this.member++
+    if (this.member === wings[this.wing].length) {
+      this.member = 0
+      this.wing++
+      this.next = time + 4.8 - this.pressure * 1.4
+    } else this.next = time + .38
+    return enemy
+  }
+}

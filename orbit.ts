@@ -1,0 +1,267 @@
+import * as THREE from 'three'
+import { glow, Hull } from './models'
+
+const { Vector3, Matrix4, Quaternion, MathUtils } = THREE
+export const station = new Vector3(229, 26, -333)
+const stationScale = 1.82
+export const stationFrame = new Matrix4().makeRotationZ(-.29).multiply(new Matrix4().makeRotationY(.39)).scale(new Vector3().setScalar(stationScale)).setPosition(station)
+export const relayRadius = 7.5 * stationScale
+export const relayNormal = new Vector3(0, 0, 1).transformDirection(stationFrame)
+const tau = Math.PI * 2
+
+export class Obstacles {
+  readonly relays: THREE.Vector3[] = []
+  private boxes: { inverse: THREE.Matrix4; rotation: THREE.Quaternion; bounds: THREE.Box3 }[] = []
+  private rocks: THREE.Sphere[] = []
+  private local = new Vector3()
+  private normal = new Vector3()
+  private ray = new THREE.Ray()
+
+  box(frame: THREE.Matrix4, width: number, height: number, depth: number) {
+    const center = new Vector3(), rotation = new Quaternion(), scale = new Vector3()
+    frame.decompose(center, rotation, scale)
+    const extent = new Vector3(width, height, depth).multiply(scale).multiplyScalar(.5)
+    const bounds = new THREE.Box3(extent.clone().negate(), extent)
+    this.boxes.push({ bounds, inverse: new Matrix4().makeRotationFromQuaternion(rotation).setPosition(center).invert(), rotation })
+  }
+
+  rock(center: THREE.Vector3, radius: number) {
+    this.rocks.push(new THREE.Sphere(center, radius))
+  }
+
+  distance(origin: THREE.Vector3, direction: THREE.Vector3, max: number) {
+    const hit = this.local
+    this.ray.set(origin, direction)
+    for (const rock of this.rocks) {
+      if (this.ray.intersectSphere(rock, hit)) max = Math.min(max, hit.distanceTo(origin))
+    }
+    for (const { bounds, inverse } of this.boxes) {
+      this.ray.set(origin, direction).applyMatrix4(inverse)
+      if (this.ray.intersectBox(bounds, hit)) max = Math.min(max, hit.distanceTo(this.ray.origin))
+    }
+    return max
+  }
+
+  repel(position: THREE.Vector3, velocity: THREE.Vector3, radius: number) {
+    let nearest = Infinity
+    const push = (gap: number) => {
+      nearest = Math.min(nearest, gap)
+      if (gap >= radius) return
+      this.normal.normalize()
+      position.addScaledVector(this.normal, radius - gap)
+      velocity.addScaledVector(this.normal, -1.22 * Math.min(0, velocity.dot(this.normal)))
+    }
+    for (const rock of this.rocks) push(this.normal.subVectors(position, rock.center).length() - rock.radius)
+    for (const { bounds, inverse, rotation } of this.boxes) {
+      this.local.copy(position).applyMatrix4(inverse)
+      bounds.clampPoint(this.local, this.normal)
+      this.normal.subVectors(this.local, this.normal)
+      const gap = this.normal.length()
+      if (gap < radius) this.normal.applyQuaternion(rotation)
+      push(gap)
+    }
+    return nearest
+  }
+}
+
+function space(scene: THREE.Scene, random: () => number) {
+  const sky = new THREE.Group()
+  const texture = (path: string) => {
+    const image = new THREE.TextureLoader().load(path)
+    image.colorSpace = THREE.SRGBColorSpace
+    return new THREE.MeshBasicMaterial({ map: image, depthWrite: false, fog: false })
+  }
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(3200, 72, 48, -Math.PI / 2), texture('/veil.webp'))
+  dome.material.side = THREE.BackSide
+  dome.scale.x = -1
+  dome.renderOrder = -4
+  sky.add(dome)
+  const stars = new THREE.BufferGeometry()
+  const vertices = []
+  for (let index = 0; index < 4400; index++) {
+    const angle = random() * tau, height = random() * 2 - 1
+    const radial = Math.sqrt(1 - height * height)
+    vertices.push(2400 * radial * Math.sin(angle), 2400 * height, 2400 * radial * Math.cos(angle))
+  }
+  stars.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+  const pinpoints = new THREE.Points(stars, new THREE.PointsMaterial({ size: 1.25, sizeAttenuation: false, fog: false, depthWrite: false, color: 0xb4dfff }))
+  pinpoints.renderOrder = -3
+  sky.add(pinpoints)
+  const planet = new THREE.Mesh(new THREE.PlaneGeometry(2100, 2100), texture('/aurelia.webp'))
+  planet.position.set(-.96, .61, -1).setLength(1590)
+  planet.lookAt(0, 0, 0)
+  planet.material.transparent = true
+  planet.renderOrder = -2
+  sky.add(planet)
+  scene.add(sky)
+  return sky
+}
+
+function plateMetal() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 256
+  const context = canvas.getContext('2d')!
+  const random = MathUtils.seededRandom
+  context.fillStyle = '#262834'
+  context.fillRect(0, 0, 256, 256)
+  for (let top = 0; top < 256; top += 64) {
+    for (let left = 0; left < 256;) {
+      const width = Math.min(256 - left, (1 + Math.floor(random() * 4)) * 32)
+      context.fillStyle = '#f5f7ff'
+      context.fillRect(left + 2, top + 2, width - 3, 61)
+      const shade = Math.floor(158 + random() * 74)
+      context.fillStyle = `rgb(${shade},${shade},${shade})`
+      context.fillRect(left + 4, top + 4, width - 5, 59)
+      context.fillStyle = '#454653'
+      for (const offset of [6, width - 7]) {
+        context.fillRect(left + offset, top + 6, 2, 2)
+        context.fillRect(left + offset, top + 56, 2, 2)
+      }
+      if (random() < .4) {
+        for (let slot = 0; slot < 6; slot++) context.fillRect(left + 8, top + 16 + slot * 5, width * .42, 3)
+      }
+      context.fillStyle = '#32323866'
+      context.fillRect(left + 2, top + 60, width - 3, 3)
+      left += width
+    }
+  }
+  const pixels = context.getImageData(0, 0, 256, 256)
+  for (let index = 0; index < pixels.data.length; index += 4) {
+    const grain = (random() - .5) * 60
+    for (let channel = 0; channel < 3; channel++) pixels.data[index + channel] += grain
+  }
+  context.putImageData(pixels, 0, 0)
+  const map = new THREE.CanvasTexture(canvas)
+  map.wrapS = map.wrapT = THREE.RepeatWrapping
+  map.colorSpace = THREE.SRGBColorSpace
+  map.magFilter = THREE.NearestFilter
+  return new THREE.MeshLambertMaterial({ map, vertexColors: true, flatShading: true })
+}
+
+function buildStation(scene: THREE.Scene, obstacles: Obstacles, random: () => number) {
+  const hull = new Hull()
+  const moon = 0xa1afa7, pale = 0xcbd2c9, iron = 0x627172, ink = 0x161d28, ember = 0xf3752a, blue = 0x4dcbdc
+  const base = stationFrame
+  const segments = 32
+  for (let index = 0; index < segments; index++) {
+    const frame = base.clone().multiply(new Matrix4().makeRotationZ(tau * index / segments))
+    const section = (distance: number, depth = 0) => frame.clone().multiply(new Matrix4().makeTranslation(0, distance, depth))
+    const dock = index % 4 === 0
+    hull.frame = section(126)
+    obstacles.box(hull.frame, 25, dock ? 31 : 22, dock ? 46 : 29)
+    hull.box(ink, [0, 0, 0], [25.4, 19, 28])
+    hull.box(iron, [0, 0, 0], [23.6, 22, 23])
+    for (const side of [-1, 1]) {
+      hull.box(moon, [0, 5, side * 13.1], [24.6, 11, 5])
+      hull.box(blue, [0, -1.8, side * 14.2], [24.8, 1.05, 1.4], true)
+      hull.box(iron, [0, -5.2, side * 13.6], [23.5, 3, 2])
+      hull.box(pale, [0, -9, side * 13.5], [22.9, 3.4, 4.5])
+      hull.box(blue, [0, -10.7, side * 8.5], [22.8, 1, 1.6], true)
+      for (let panel = 0; panel < 4; panel++) {
+        const across = panel * 6 - 9
+        const shade = random() > .45 ? pale : moon
+        hull.box(shade, [across, 6, side * 15.7], [5.75, 7.8, .8 + random()])
+        hull.box(random() < .25 ? iron : shade, [across, 11.2, side * 6.1], [5.7, random() * 3 + 1, 8.8])
+        hull.box(ink, [across, 3.8, side * 16.6], [4.5, 1.8, .46])
+        for (let pane = 0; pane < 3; pane++) {
+          hull.box(random() > .35 ? 0xb5edff : 0xffac4b, [across - 1.45 + pane * 1.45, 3.8, side * 16.91], [.83, .64, .3], true)
+        }
+      }
+    }
+    if (dock) {
+      hull.box(iron, [0, 0, 0], [18, 32, 42])
+      hull.box(pale, [0, 0, 0], [14, 34, 45])
+      hull.box(ember, [0, 0, 0], [7, 34.3, 45.5])
+      hull.box(ink, [0, 0, 24], [14.4, 21, 6])
+      hull.cylinder(iron, [0, 0, 27.5], 10.5, 3, false, 12, 9.5)
+      hull.cylinder(0x5dffd3, [0, 0, 29.2], 9, .6, true, 12)
+      hull.cylinder(ink, [0, 0, 29.7], 8.3, 1.2, false, 12)
+      for (let brace = 0; brace < 4; brace++) {
+        const angle = tau * (brace + .5) / 4
+        const arm = (distance: number, depth: number): [number, number, number] => [Math.cos(angle) * distance, Math.sin(angle) * distance, depth]
+        hull.box(moon, arm(9, 29), [2.7, 3.8, 7], false, [0, 0, angle])
+        hull.box(0x88ffda, arm(9, 32.6), [1.4, 3, .4], true, [0, 0, angle])
+      }
+      obstacles.relays.push(new Vector3(0, 0, 34).applyMatrix4(hull.frame))
+      for (let antenna = -1; antenna <= 1; antenna++) {
+        const size = antenna === 0 ? 26 : 12
+        hull.box(iron, [antenna * 5, 16 + size / 2, 0], [1.8, size, 2.2])
+        hull.box(0xff481e, [antenna * 5, 16 + size, 0], [2, 2, 2], true)
+      }
+      glow(scene, 0xff360c, 15, new Vector3(0, 42, 0).applyMatrix4(hull.frame).toArray())
+    }
+    if (index % 8 === 0) {
+      hull.frame = section(67)
+      obstacles.box(hull.frame, 12, 100, 13)
+      hull.box(iron, [0, 0, 0], [12, 100, 13])
+      hull.box(ink, [0, 0, 0], [6, 100, 15])
+      hull.box(blue, [0, 0, 0], [1, 100, 15.4], true)
+      for (let row = -3; row <= 3; row++) {
+        hull.box(moon, [0, row * 13, 0], [14, 5, 16])
+      }
+    }
+  }
+  hull.frame = base
+  obstacles.box(base, 49, 50, 148)
+  hull.cylinder(iron, [0, 0, 0], 24, 146, false, 12)
+  for (let index = -3; index <= 3; index++) {
+    const width = index === 0 ? 41 : 32 - Math.abs(index) * 2
+    hull.cylinder(index === 2 ? ember : moon, [0, 0, index * 19], width, 12, false, 12, width - 2)
+    hull.cylinder(ink, [0, 0, index * 19 + 8], width - 1, 4.8, false, 12)
+    hull.cylinder(blue, [0, 0, index * 19 + 8], width - .9, .78, true, 12)
+  }
+  hull.cylinder(ink, [0, 0, 74], 21, 7, false, 12)
+  hull.cylinder(0xff5013, [0, 0, 78], 14, 2, true, 12)
+  hull.cylinder(0xffedb8, [0, 0, 79], 9, 2, true, 12)
+  glow(scene, 0xff5912, 84 * stationScale, new Vector3(0, 0, 84).applyMatrix4(base).toArray())
+  const assembly = hull.build(plateMetal())
+  const skin = assembly.children[0] as THREE.Mesh
+  const position = skin.geometry.getAttribute('position')
+  const normal = skin.geometry.getAttribute('normal')
+  const coords = []
+  for (let index = 0; index < position.count; index++) {
+    const across = Math.abs(normal.getX(index)), up = Math.abs(normal.getY(index)), depth = Math.abs(normal.getZ(index))
+    coords.push((across > Math.max(up, depth) ? position.getZ(index) : position.getX(index)) / 19,
+      (up > Math.max(across, depth) ? position.getZ(index) : position.getY(index)) / 19)
+  }
+  skin.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2))
+  scene.add(assembly)
+}
+
+export function orbit(scene: THREE.Scene) {
+  MathUtils.seededRandom(814)
+  const random = () => MathUtils.seededRandom()
+  const obstacles = new Obstacles()
+  const sky = space(scene, random)
+  scene.fog = new THREE.FogExp2(0x283966, .00105)
+  const sun = new THREE.DirectionalLight(0xffebdf, 2.44)
+  sun.position.set(-4, 6, 2)
+  const rim = new THREE.DirectionalLight(0x649cff, 2.1)
+  rim.position.set(2, 1, -5)
+  scene.add(sun, rim, new THREE.HemisphereLight(0xc8deff, 0x655b97, 1.42))
+  buildStation(scene, obstacles, random)
+  const belt = new Hull()
+  const stone = (center: THREE.Vector3, radius: number) => {
+    const rock = new THREE.IcosahedronGeometry(radius, radius > 8 ? 1 : 0)
+    const vertices = rock.getAttribute('position')
+    const point = new Vector3()
+    for (let index = 0; index < vertices.count; index++) {
+      point.fromBufferAttribute(vertices, index)
+      point.multiplyScalar(.98 + Math.sin(point.x * 1.7 + point.y * 3 + point.z) * .17)
+      vertices.setXYZ(index, point.x, point.y * .86, point.z)
+    }
+    const transform = new Matrix4().makeRotationZ(random() * tau).setPosition(center)
+    belt.geometry(rock, random() > .6 ? 0x635775 : 0x47425a, transform)
+    obstacles.rock(center, radius)
+  }
+  stone(new Vector3(-81, -24, -101), 13)
+  stone(new Vector3(48, -24, -58), 6)
+  for (let index = 0; index < 640; index++) {
+    const angle = random() * tau, radius = 320 + random() * 540
+    const center = new Vector3(Math.cos(angle) * radius, (random() - .5) * 340, Math.sin(angle) * radius)
+    center.y += center.x * .31 - 52
+    if (center.distanceTo(station) > 190 * stationScale) stone(center, 1.2 + random() ** 5 * 24)
+  }
+  scene.add(belt.build())
+  return { sky, obstacles }
+}

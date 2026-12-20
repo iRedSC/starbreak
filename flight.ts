@@ -1,0 +1,372 @@
+import {
+  AdditiveBlending, BufferGeometry, Euler, Float32BufferAttribute, Line, LineBasicMaterial,
+  MathUtils, Mesh, PerspectiveCamera, Quaternion, Scene, Sprite, Vector3,
+} from 'three'
+import { fighter } from './models'
+import { Obstacles, station } from './orbit'
+import { Sound } from './sound'
+import { Rebounds } from './rebounds'
+
+const { clamp, damp } = MathUtils
+const maxSpeed = 165
+const forwardCruise = 110
+const strafeCruise = 66
+export const drillSpeed = 220
+const drillDuration = .43
+const refillTime = 3
+export const drillReach = drillSpeed * drillDuration
+const maxLives = 5
+const invulnerableTime = 2
+type Lives = 0 | 1 | 2 | 3 | 4 | 5
+const lifeLost = [0, 0, 1, 2, 3, 4] as const
+const lifeGained = [0, 2, 3, 4, 5, 5] as const
+
+class Wake {
+  private positions = new Float32BufferAttribute(new Float32Array(60), 3)
+  private points = Array.from({ length: this.positions.count }, () => new Vector3())
+  private tip = new Vector3()
+  private elapsed = 0
+  private line: Line<BufferGeometry, LineBasicMaterial>
+
+  constructor(scene: Scene, private side: number) {
+    const shape = new BufferGeometry()
+    shape.setAttribute('position', this.positions)
+    shape.setAttribute('color', new Float32BufferAttribute(this.points.flatMap((_, index) => {
+      const light = (1 - index / this.points.length) ** 2
+      return [light * .04, light * .8, light]
+    }), 3))
+    this.line = new Line(shape, new LineBasicMaterial({ vertexColors: true, transparent: true, blending: AdditiveBlending, depthWrite: false }))
+    this.line.frustumCulled = false
+    this.line.visible = false
+    scene.add(this.line)
+  }
+
+  update(flight: Flight, delta: number) {
+    const ship = flight.model.ship
+    this.tip.set(this.side * 4.4, .18, 2).applyQuaternion(ship.quaternion).add(ship.position)
+    this.elapsed += delta
+    if (!this.line.visible) this.points.forEach(point => point.copy(this.tip))
+    if (this.elapsed > .012) {
+      this.elapsed -= .012
+      this.points.unshift(this.points.pop()!.copy(this.tip))
+    }
+    this.line.material.opacity = MathUtils.clamp((flight.velocity.length() - 35) / 60, 0, .85)
+    this.line.visible = ship.visible && this.line.material.opacity > 0
+    if (!this.line.visible) return
+    this.points[0].copy(this.tip)
+    this.points.forEach((point, index) => this.positions.setXYZ(index, point.x, point.y, point.z))
+    this.positions.needsUpdate = true
+  }
+
+  dispose() {
+    this.line.removeFromParent()
+    this.line.geometry.dispose()
+    this.line.material.dispose()
+  }
+}
+
+const bursts = {
+  KeyW: new Vector3(0, 1, 0), KeyS: new Vector3(0, -1, 0),
+  KeyA: new Vector3(-1, 0, 0), KeyD: new Vector3(1, 0, 0),
+  forward: new Vector3(0, 0, -1),
+}
+type Burst = keyof typeof bursts
+
+export class Input {
+  keys = new Set<string>()
+  mouseX = 0
+  mouseY = 0
+  strafe = 0
+  thrust = 0
+  fire = false
+  private drillTaps = 0
+  private lastTap: { direction: Burst, time: number } | null = null
+  private redirect: { direction: Vector3, remaining: number } | null = null
+
+  movement() {
+    return new Vector3(
+      clamp(this.strafe + +this.held('KeyD') - +this.held('KeyA'), -1, 1),
+      clamp(this.thrust + +this.held('KeyW') - +this.held('KeyS'), -1, 1),
+      -Number(this.held('ShiftLeft', 'ShiftRight')),
+    )
+  }
+
+  tap(direction: Burst, time = performance.now()) {
+    if (this.lastTap?.direction === direction && time - this.lastTap.time <= 235) {
+      this.redirect = { direction: bursts[direction], remaining: .12 }
+      this.lastTap = null
+    } else this.lastTap = { direction, time }
+  }
+
+  press(key: string, time = performance.now()) {
+    if (this.keys.has(key)) return
+    this.keys.add(key)
+    if (key === 'KeyE') this.tapDrill()
+    if (key === 'Space') {
+      const direction = this.movement()
+      this.redirect = { direction: direction.lengthSq() > .01 ? direction : bursts.forward, remaining: .12 }
+      this.lastTap = null
+    }
+    if (key === 'ShiftLeft' || key === 'ShiftRight') this.tap('forward', time)
+    if (key === 'KeyW' || key === 'KeyS' || key === 'KeyA' || key === 'KeyD') this.tap(key, time)
+  }
+
+  tapDrill() {
+    this.drillTaps++
+  }
+
+  takeDrills() {
+    const taps = this.drillTaps
+    this.drillTaps = 0
+    return taps
+  }
+
+  takeBoost(delta: number, drilling: boolean) {
+    const request = this.redirect
+    if (!request) return null
+    request.remaining -= delta
+    if (request.remaining > 0 && drilling) return null
+    this.redirect = null
+    return drilling ? null : request.direction
+  }
+
+  held(...keys: string[]) {
+    return keys.some(key => this.keys.has(key))
+  }
+
+  clear() {
+    Object.assign(this, new Input())
+  }
+}
+
+export class Flight {
+  readonly model = fighter()
+  private wakes: Wake[]
+  private rebounds: Rebounds
+  readonly position = new Vector3()
+  readonly velocity = new Vector3()
+  readonly rotation = new Quaternion()
+  readonly forward = new Vector3(0, 0, -1)
+  readonly camera = new PerspectiveCamera(64, 1, .16, 4000)
+  readonly cameraArm = new Vector3()
+  private bank = 0
+  private pitch = 0
+  private yaw = 0
+  private pendingX = 0
+  private pendingY = 0
+  private surge = 0
+  private cameraLead = new Vector3()
+  private spin = 0
+  private drillDirection = new Vector3()
+  denied = 0
+  private skimDelay = 0
+  private speedEffect = 0
+  private drive = 0
+  private armLength = 13
+  private shake = 0
+  private cells: 0 | 1 | 2 | 3 = 3
+  private recharge = 0
+  private livesLeft: Lives = maxLives
+  immune = 0
+  drifting = false
+  braking = false
+  returning = false
+  hurt = 0
+  skim = 0
+  rebound = 0
+
+  constructor(scene: Scene, private obstacles: Obstacles, private sound: Sound) {
+    this.rebounds = new Rebounds(obstacles.relays)
+    this.wakes = [-1, 1].map(side => new Wake(scene, side))
+    scene.add(this.model.ship, this.rebounds)
+    this.follow(0, 0)
+  }
+
+  dispose() {
+    this.wakes.forEach(wake => wake.dispose())
+    this.rebounds.removeFromParent()
+    this.model.ship.removeFromParent()
+    this.model.ship.traverse(child => {
+      if (child instanceof Sprite) child.material.dispose()
+      if (child instanceof Mesh) {
+        child.geometry.dispose()
+        if (child.material.transparent) child.material.dispose()
+      }
+    })
+  }
+
+  damage() {
+    if (this.immune > 0 || this.drilling || !this.livesLeft) return
+    this.hurt = 1
+    this.immune = invulnerableTime
+    this.livesLeft = lifeLost[this.livesLeft]
+    this.shake = .29
+    this.sound.play('hurt')
+  }
+
+  graze() {
+    if (this.skimDelay > 0 || !this.livesLeft) return
+    this.skimDelay = .95
+    this.skim = 1
+    this.sound.play('skim')
+  }
+
+  repair() {
+    if (!this.canRepair) return false
+    this.livesLeft = lifeGained[this.livesLeft]
+    this.sound.play('repair')
+    return true
+  }
+
+  get lives() { return this.livesLeft }
+  get canRepair() { return this.livesLeft > 0 && this.livesLeft < maxLives }
+  get drilling() { return this.spin > 0 }
+  get charges() { return this.cells }
+  get boosting() { return this.surge > 0 }
+  get speedFraction() { return Math.min(1, this.velocity.length() / maxSpeed) }
+
+  private spendBoost() {
+    if (!this.cells) return false
+    this.cells = ([0, 0, 1, 2] as const)[this.cells]
+    return true
+  }
+
+  drill(taps = 1) {
+    for (let tap = 0; tap < taps; tap++) {
+      if (!this.spendBoost()) {
+        this.denied = .28
+        return
+      }
+      if (!this.drilling) this.drillDirection.copy(this.forward)
+      this.spin += drillDuration
+      if (tap === 0) this.sound.play('drill')
+    }
+  }
+
+  update(input: Input, target: Vector3 | null, delta: number) {
+    this.immune = Math.max(0, this.immune - delta)
+    this.skimDelay -= delta
+    this.surge = Math.max(0, this.surge - delta)
+    this.hurt = Math.max(0, this.hurt - delta * 2.3)
+    this.skim = Math.max(0, this.skim - delta * 1.6)
+    this.rebound = Math.max(0, this.rebound - delta * 2.5)
+    this.spin = Math.max(0, this.spin - delta)
+    if (this.cells < 3) {
+      this.recharge += delta
+      if (this.recharge >= refillTime) {
+        this.cells = ([1, 2, 3, 3] as const)[this.cells]
+        this.recharge = 0
+      }
+    }
+    this.denied = Math.max(0, this.denied - delta)
+    const wanted = input.movement()
+    const { x: horizontal, y: vertical } = wanted
+    const thrust = -wanted.z
+    const reverse = !thrust && input.held('ControlLeft', 'ControlRight', 'KeyQ')
+    this.pendingX += input.mouseX * .0027
+    this.pendingY += input.mouseY * .0027
+    input.mouseX = input.mouseY = 0
+    const smooth = 1 - Math.exp(-42 * delta)
+    let yaw = this.pendingX * smooth, pitch = this.pendingY * smooth
+    this.pendingX -= yaw
+    this.pendingY -= pitch
+    yaw += (+input.held('ArrowRight') - +input.held('ArrowLeft')) * delta * 2.08
+    pitch += (+input.held('ArrowDown') - +input.held('ArrowUp')) * delta * 1.85
+    if (target && !this.drilling) {
+      const aim = target.clone().sub(this.camera.position).normalize().applyQuaternion(this.rotation.clone().invert())
+      const turn = Math.min(1, delta * 8)
+      yaw += clamp(Math.atan2(aim.x, -aim.z) * turn, -4.6 * delta, 4.6 * delta)
+      pitch -= Math.asin(clamp(aim.y, -1, 1)) * turn
+    }
+    this.rotation.multiply(new Quaternion().setFromEuler(new Euler(-pitch, -yaw, 0, 'YXZ'))).normalize()
+    this.forward.set(0, 0, -1).applyQuaternion(this.rotation)
+    this.bank = damp(this.bank, clamp(-horizontal * .67 - yaw / delta * .19, -1, 1), 7.8, delta)
+    this.yaw = damp(this.yaw, clamp(-yaw / delta * .093, -.32, .32), 12, delta)
+    this.pitch = damp(this.pitch, clamp(-pitch / delta * .09 + vertical * .21, -.35, .35), 10, delta)
+
+    const boost = input.takeBoost(delta, this.drilling)
+    wanted.clampLength(0, 1).applyQuaternion(this.rotation)
+    const steering = wanted.lengthSq() > .01
+    this.braking = !this.drilling && input.held('KeyF')
+    if (this.drilling) {
+      this.velocity.copy(this.drillDirection).multiplyScalar(drillSpeed)
+    } else if (this.braking) {
+      this.velocity.setLength(Math.max(0, this.velocity.length() - 255 * delta))
+    } else if (boost && this.spendBoost()) {
+      this.velocity.copy(boost).applyQuaternion(this.rotation).setLength(maxSpeed)
+      this.surge = .24
+      this.sound.play('boost')
+    } else {
+      if (boost) this.denied = .28
+      const speed = Math.min(maxSpeed, this.velocity.length())
+      const cruise = thrust ? forwardCruise : strafeCruise
+      const carry = speed > forwardCruise && !this.boosting ? Math.max(forwardCruise, speed - delta * 24) : speed
+      const acceleration = MathUtils.lerp(132, 105, Math.min(1, speed / strafeCruise))
+      if (steering) this.velocity.addScaledVector(wanted, delta * acceleration)
+      if (reverse) {
+        const available = Math.max(0, this.velocity.dot(this.forward) + 17)
+        this.velocity.addScaledVector(this.forward, -Math.min(available, delta * 68))
+      }
+      this.velocity.clampLength(0, Math.max(cruise, carry))
+    }
+    const home = station.clone().sub(this.position)
+    this.returning = home.length() > 780
+    if (this.returning) this.velocity.lerp(home.normalize().multiplyScalar(maxSpeed), 1 - Math.exp(-delta * 9))
+    this.velocity.clampLength(0, this.drilling ? drillSpeed : maxSpeed)
+    if (this.velocity.lengthSq() < .01) this.velocity.setScalar(0)
+    const speed = this.velocity.length()
+    this.position.addScaledVector(this.velocity, delta)
+    const gap = this.obstacles.repel(this.position, this.velocity, 2.3)
+    if (gap < 2.3 && speed - this.velocity.length() > 25) this.damage()
+    else if (gap > 2.3 && gap < 10 && speed > 57) this.graze()
+    if (this.rebounds.update(this.position, this.velocity, wanted, delta)) {
+      this.spin = 0
+      this.velocity.setLength(maxSpeed)
+      this.cells = 3
+      this.recharge = 0
+      this.rebound = 1
+      this.surge = .24
+      this.shake = .14
+      this.sound.play('rebound')
+    }
+    this.drifting = !this.drilling && !this.braking && !this.boosting && !steering && !reverse && speed > 20
+    this.speedEffect = damp(this.speedEffect, this.speedFraction, 5, delta)
+    this.drive = damp(this.drive, this.boosting || this.drilling ? 1 : this.braking ? 0 : thrust * .55, 9, delta)
+    this.cameraLead.lerp(this.velocity, 1 - Math.exp(-delta * 5))
+    this.sound.engine(this.speedFraction, this.boosting, this.drifting)
+  }
+
+  follow(delta: number, time: number) {
+    const { camera, position, rotation, model } = this
+    const bob = Math.sin(time * 1.82) * .054
+    const roll = this.spin / drillDuration * Math.PI * 6
+    model.ship.position.copy(position)
+    model.ship.position.y += bob
+    model.ship.quaternion.copy(rotation).multiply(new Quaternion().setFromEuler(new Euler(this.pitch + .074, this.yaw, this.bank + roll + bob * .29, 'YXZ')))
+    model.drill.visible = this.drilling
+    const guarded = this.immune > 0 && this.livesLeft > 0
+    model.guard.visible = guarded
+    if (guarded) model.guard.material.opacity = (.16 + Math.sin(time * 6) * .03) * Math.min(1, this.immune / .3)
+    const reverse = this.velocity.dot(this.forward) < -10
+    model.jets.forEach((jet, index) => jet.scale.z = (reverse ? .44 : .88 + this.drive * 1.44) + .09 * Math.sin(time * 39 + index))
+    camera.quaternion.copy(rotation)
+    camera.rotateZ(this.bank * .106)
+    const framing = Math.max(1, .85 / camera.aspect)
+    this.cameraArm.copy(this.cameraLead).applyQuaternion(camera.quaternion.clone().invert())
+    this.cameraArm.set(this.cameraArm.x * .013 - this.yaw * 3, this.cameraArm.y * .009 + 3.71 + this.pitch * .8 + this.speedEffect * .8, 13.1 + this.speedEffect * 2.85).multiplyScalar(framing).applyQuaternion(camera.quaternion)
+    const length = this.cameraArm.length()
+    const direction = this.cameraArm.normalize()
+    const safe = this.obstacles.distance(position, direction, length + .5) - .5
+    this.armLength = Math.min(safe, delta ? this.armLength + delta * 31 : length)
+    camera.position.copy(position).addScaledVector(direction, this.armLength)
+    model.ship.visible = this.armLength > 4
+    for (const wake of this.wakes) wake.update(this, delta)
+    if (this.shake > .001) {
+      camera.position.add(new Vector3().randomDirection().multiplyScalar(this.shake))
+      this.shake *= Math.exp(-delta * 8)
+    }
+    camera.fov = 64 + this.speedEffect * 12 + this.drive * 3
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+  }
+}

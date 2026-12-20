@@ -1,0 +1,209 @@
+import * as THREE from 'three'
+import { drillReach, Flight, Input } from './flight'
+import { createSwarm, Raider, Reinforcements } from './swarm'
+import { Obstacles } from './orbit'
+import { Sound } from './sound'
+import { Barrage } from './volley'
+import { glow } from './models'
+import { Wreckage } from './wreckage'
+import { Pickups } from './pickups'
+
+const { Vector3 } = THREE
+
+const boltSpeed = 355
+const boltRange = 620
+const tracer = new THREE.Group()
+const streak = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, -.5)
+for (const [color, width, opacity] of [[0xecffff, .27, 1], [0x00cfff, .82, .44]]) {
+  const beam = new THREE.Mesh(streak, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }))
+  beam.scale.set(width, width, 12)
+  tracer.add(beam)
+}
+glow(tracer, 0x12cfff, 5, [0, 0, 0])
+type Shot = { mesh: THREE.Group, path: THREE.Ray, limit: number, traveled: number }
+
+export class Combat {
+  enemies = createSwarm()
+  private reinforcements = new Reinforcements(this.enemies.length)
+  readonly totalEnemies = this.enemies.length + this.reinforcements.total
+  get defeated() { return this.totalEnemies - this.reinforcements.pending - this.enemies.length }
+  get waveNumber() { return this.reinforcements.waveNumber }
+  get waveCount() { return this.reinforcements.waveCount }
+  private finale = 0
+  get cleared() { return this.finale >= .68 }
+  private effects = new Wreckage()
+  private pickups = new Pickups()
+  private shots: Shot[] = []
+  private hitbox = new THREE.Sphere()
+  private contact = new Vector3()
+  private group = new THREE.Group()
+  private barrage = new Barrage(this.group)
+  private shotDelay = 0
+  private trackingHeld = false
+  private chainTime = 0
+  private elapsed = 0
+  private cannon = 1
+  locked: Raider | null = null
+  drillTarget: Raider | null = null
+  score = 0
+  combo = 0
+  hit = 0
+  kill = 0
+  pauseFrame = 0
+
+  constructor(private scene: THREE.Scene, private pilot: Flight, private obstacles: Obstacles, private sound: Sound) {
+    this.scene.add(this.group)
+    this.group.add(this.effects, this.pickups)
+    for (const enemy of this.enemies) this.group.add(enemy.body)
+  }
+
+  dispose() {
+    this.scene.remove(this.group)
+    this.effects.dispose()
+    this.pickups.dispose()
+    for (const enemy of this.enemies) enemy.dispose()
+    this.pilot.dispose()
+  }
+
+  idle(time: number) {
+    for (const enemy of this.enemies) enemy.idle(time, this.pilot.position)
+  }
+
+  private visible(enemy: Raider) {
+    const offset = enemy.position.clone().sub(this.pilot.position)
+    const distance = offset.length()
+    return this.obstacles.distance(this.pilot.position, offset.normalize(), distance) >= distance - 2
+  }
+
+  private selectTrack() {
+    const { forward, camera } = this.pilot
+    let best = Infinity, chosen: Raider | null = null
+    for (const enemy of this.enemies) {
+      const direction = enemy.position.clone().sub(camera.position)
+      const range = direction.length()
+      const angle = direction.angleTo(forward)
+      const cost = angle + range * .0014
+      if (cost < best && this.visible(enemy)) {
+        best = cost
+        chosen = enemy
+      }
+    }
+    return chosen
+  }
+
+  private shoot() {
+    const { camera, forward, model } = this.pilot
+    this.shotDelay = .255 - this.pilot.speedFraction * .063
+    this.sound.play('shoot')
+    this.cannon *= -1
+    const source = model.ship.localToWorld(new Vector3(this.cannon * 4.4, 0, -.2))
+    const aim = camera.position.clone().addScaledVector(forward, this.obstacles.distance(camera.position, forward, 240))
+    const mesh = tracer.clone()
+    mesh.position.copy(source)
+    mesh.lookAt(aim)
+    mesh.scale.z = .05
+    const path = new THREE.Ray(source, aim.sub(source).normalize())
+    const limit = this.obstacles.distance(source, path.direction, boltRange)
+    this.group.add(mesh)
+    this.shots.push({ mesh, path, limit, traveled: 0 })
+  }
+
+  private advanceShots(delta: number) {
+    for (let index = this.shots.length - 1; index >= 0; index--) {
+      const shot = this.shots[index]
+      const { mesh, path, limit } = shot
+      let distance = Math.min(boltSpeed * delta, limit - shot.traveled)
+      let target: Raider | undefined
+      for (const enemy of this.enemies) {
+        this.hitbox.set(enemy.position, enemy.radius * .83)
+        const inside = this.hitbox.containsPoint(path.origin)
+        if (!inside && !path.intersectSphere(this.hitbox, this.contact)) continue
+        const entry = inside ? 0 : path.origin.distanceTo(this.contact)
+        if (entry > distance) continue
+        distance = entry
+        target = enemy
+      }
+      shot.traveled += distance
+      path.origin.addScaledVector(path.direction, distance)
+      mesh.position.copy(path.origin)
+      mesh.scale.z = Math.min(1, shot.traveled / 12)
+      if (!target && shot.traveled < limit) continue
+      mesh.removeFromParent()
+      this.shots.splice(index, 1)
+      if (target) {
+        this.hit = 1
+        if (target.strike()) this.destroy(target, 'laser')
+        else {
+          this.sound.play('hit')
+          this.effects.breakWing(target)
+          this.effects.spray(mesh.position, 12, .65)
+        }
+      } else if (limit < boltRange) this.effects.spray(mesh.position, 5, .5)
+    }
+  }
+
+  private destroy(target: Raider, method: 'laser' | 'drill') {
+    const drilled = method === 'drill'
+    this.hit = this.kill = 1
+    this.pauseFrame = drilled ? .066 : .042
+    this.sound.play('kill')
+    this.combo = this.chainTime > 0 ? Math.min(8, this.combo + 1) : 1
+    this.chainTime = 3.2
+    this.score += (drilled ? 250 : this.pilot.drifting ? 150 : 100) * this.combo
+    this.effects.explode(target, this.pilot.camera.quaternion, drilled)
+    target.dispose()
+    this.enemies.splice(this.enemies.indexOf(target), 1)
+    if (this.defeated % 4 === 0) this.pickups.drop('repair', target.position)
+    if (this.locked === target) this.locked = null
+    if (this.drillTarget === target) this.drillTarget = null
+  }
+
+  private checkDrill() {
+    const { position, forward, charges, drilling } = this.pilot
+    if (!charges || drilling) return null
+    const reach = this.obstacles.distance(position, forward, drillReach)
+    return this.enemies.find(enemy => enemy.inDrillPath(position, forward, reach)) ?? null
+  }
+
+  update(input: Input, delta: number) {
+    this.elapsed += delta
+    const previousWave = this.waveNumber
+    const arrival = this.reinforcements.arrive(this.elapsed, this.enemies.length)
+    if (arrival) {
+      if (this.waveNumber !== previousWave) this.sound.play('wave')
+      this.enemies.push(arrival)
+      this.group.add(arrival.body)
+    }
+    this.chainTime -= delta
+    if (this.chainTime <= 0) this.combo = 0
+    this.hit = Math.max(0, this.hit - delta * 6.5)
+    this.kill = Math.max(0, this.kill - delta * 2)
+    this.pilot.drill(input.takeDrills())
+    const tracking = input.held('KeyR')
+    if (!tracking || this.pilot.drilling) this.locked = null
+    else if (!this.trackingHeld) this.locked = this.selectTrack()
+    else if (this.locked && !this.visible(this.locked)) this.locked = null
+    this.trackingHeld = tracking
+    this.pilot.update(input, this.locked?.position ?? null, delta)
+    this.pilot.follow(delta, this.elapsed)
+    for (let index = this.enemies.length - 1; index >= 0; index--) {
+      const enemy = this.enemies[index]
+      enemy.advance(this.elapsed, delta, this.pilot, this.obstacles)
+      if (enemy.shedding(delta)) this.effects.spray(enemy.position, 3, .52)
+      if (this.pilot.drilling && enemy.position.distanceTo(this.pilot.position) < enemy.drillRadius && this.visible(enemy)) {
+        this.destroy(enemy, 'drill')
+      } else if (enemy.diving && enemy.position.distanceTo(this.pilot.position) < enemy.drillRadius * .87) this.pilot.damage()
+    }
+    this.advanceShots(delta)
+    if (!this.enemies.length && this.reinforcements.exhausted) {
+      this.finale += delta
+      this.pilot.immune = Math.max(this.pilot.immune, 1)
+    }
+    this.barrage.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, this.reinforcements.pressure)
+    this.drillTarget = this.checkDrill()
+    this.shotDelay -= delta
+    if (this.pilot.lives && !this.pilot.drilling && (input.fire || input.held('KeyJ')) && this.shotDelay <= 0) this.shoot()
+    this.pickups.update(this.pilot, this.obstacles, delta)
+    this.effects.update(delta)
+  }
+}

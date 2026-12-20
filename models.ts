@@ -1,0 +1,376 @@
+import * as THREE from 'three'
+
+type Point = [number, number, number]
+const { Vector3, Color, Matrix4, Quaternion } = THREE
+const cube = new THREE.BoxGeometry().toNonIndexed()
+const steel = 0x485360, dark = 0x171c2b, canvas = 0xeacfa0, rust = 0xb32f13
+const ochre = 0xf69a1c, pale = 0x91a1a3
+const lit = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true })
+const neon = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })
+
+export class Hull {
+  private surfaces = [{ vertices: [] as number[], colors: [] as number[] }, { vertices: [] as number[], colors: [] as number[] }]
+  frame = new Matrix4()
+
+  geometry(shape: THREE.BufferGeometry, color: number, transform: THREE.Matrix4, luminous = false) {
+    const source = shape.getAttribute('position')
+    const tint = new Color(color)
+    const vertex = new Vector3()
+    const output = this.surfaces[+luminous]
+    for (let index = 0; index < source.count; index++) {
+      vertex.fromBufferAttribute(source, index).applyMatrix4(transform).applyMatrix4(this.frame)
+      output.vertices.push(vertex.x, vertex.y, vertex.z)
+      output.colors.push(tint.r, tint.g, tint.b)
+    }
+  }
+
+  box(color: number, center: Point, size: Point, luminous = false, rotation: Point = [0, 0, 0]) {
+    const transform = new Matrix4().compose(new Vector3(...center), new Quaternion().setFromEuler(new THREE.Euler(...rotation)), new Vector3(...size))
+    this.geometry(cube, color, transform, luminous)
+  }
+
+  cylinder(color: number, center: Point, radius: number, length: number, luminous = false, sides = 8, front = radius) {
+    const cylinder = new THREE.CylinderGeometry(radius, front, length, sides).toNonIndexed()
+    this.geometry(cylinder, color, new Matrix4().makeRotationX(Math.PI / 2).setPosition(...center), luminous)
+  }
+
+  plate(color: number, outline: Point[], thickness: number, luminous = false, axis: 'y' | 'z' = 'y') {
+    const points = outline.map(point => new Vector3(...point))
+    const inset = axis === 'y' ? new Vector3(0, -thickness, 0) : new Vector3(0, 0, -thickness)
+    const base = points.map(point => point.clone().add(inset))
+    const faces = []
+    for (let index = 1; index < points.length - 1; index++) {
+      faces.push(points[0], points[index], points[index + 1], base[0], base[index + 1], base[index])
+    }
+    points.forEach((point, index) => {
+      const next = (index + 1) % points.length
+      faces.push(point, base[index], base[next], point, base[next], points[next])
+    })
+    this.geometry(new THREE.BufferGeometry().setFromPoints(faces), color, new Matrix4(), luminous)
+  }
+
+  face(color: number, outline: Point[], depth: number, luminous = false) {
+    this.plate(color, outline, depth, luminous, 'z')
+  }
+
+  build(material = lit) {
+    const group = new THREE.Group()
+    this.surfaces.forEach(({ vertices, colors }, index) => {
+      if (!vertices.length) return
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+      geometry.computeVertexNormals()
+      group.add(new THREE.Mesh(geometry, index ? neon : material))
+    })
+    return group
+  }
+}
+
+const haloTexture = (() => {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 128
+  const context = canvas.getContext('2d')!
+  const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64)
+  for (const [stop, opacity] of [[0, 1], [.12, .74], [.26, .33], [.54, .09], [1, 0]]) {
+    gradient.addColorStop(stop, `rgba(255,255,255,${opacity})`)
+  }
+  context.fillStyle = gradient
+  context.fillRect(0, 0, 128, 128)
+  return new THREE.CanvasTexture(canvas)
+})()
+
+export function glow(parent: THREE.Object3D, color: number, size: number, center: Point, opacity = 1) {
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTexture, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }))
+  sprite.position.set(...center)
+  sprite.scale.setScalar(size)
+  parent.add(sprite)
+  return sprite
+}
+
+export const repairPod = (() => {
+  const pod = new Hull()
+  pod.cylinder(0x9aff56, [0, 0, 0], 5.8, 2.1, true)
+  pod.cylinder(0x083e30, [0, 0, 1], 5, 1, true)
+  pod.box(0xe6ffb0, [0, 0, 1.8], [7.3, 2.4, .8], true)
+  pod.box(0xe6ffb0, [0, 0, 1.8], [2.4, 7.3, .8], true)
+  const body = pod.build()
+  glow(body, 0x76ff20, 38, [0, 0, 0])
+  glow(body, 0x9aff56, 12, [0, 0, 2.3], .55)
+  return body
+})()
+
+export const warpTrail = (() => {
+  const trail = new THREE.Group()
+  const taper = new THREE.ConeGeometry(1, 1, 6).rotateX(Math.PI / 2).translate(0, 0, .5)
+  for (const [color, radius, length, opacity] of [[0xfff8ff, 2.4, 230, .94], [0xe761ff, 5, 315, .66], [0x783fff, 11, 360, .34]]) {
+    const beam = new THREE.Mesh(taper, new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }))
+    beam.scale.set(radius, radius, length)
+    trail.add(beam)
+  }
+  glow(trail, 0xad36ff, 100, [0, 0, 0])
+  glow(trail, 0xffbaff, 42, [0, 0, 0])
+  glow(trail, 0xff94ff, 1, [0, 0, 0]).scale.set(105, 4, 1)
+  return trail
+})()
+
+export function fighter() {
+  const body = new Hull()
+  body.cylinder(steel, [0, 0, -.44], .9, 5.1, false, 6, .61)
+  body.cylinder(ochre, [0, 0, -2.75], .63, 1.3, false, 6, .42)
+  body.box(dark, [0, .04, 1.94], [1.44, 1.05, .84])
+  body.box(steel, [0, .22, 2.36], [1.15, .7, .13])
+  for (let row = 0; row < 3; row++) body.box(dark, [0, .04 + .17 * row, 2.45], [.88, .1, .1])
+  body.box(0xff5932, [0, -.27, 2.39], [.6, .1, .08], true)
+  body.box(ochre, [0, .74, 1.42], [1.26, .43, 1.49])
+  body.box(canvas, [0, .97, 1.38], [.38, .04, 1.48])
+  body.box(dark, [0, 1.04, .51], [1.08, .22, .35])
+  body.box(steel, [-.58, 1.27, 1.63], [.056, 1.21, .056], false, [.19, 0, .1])
+  body.box(0xff5520, [-.64, 1.87, 1.74], [.076, .105, .076], true)
+  for (const side of [-1, 1]) {
+    body.frame.makeScale(side, 1, 1)
+    const paint = side < 0 ? ochre : rust
+    body.plate(steel, [[.5, .08, -1.52], [4.56, -.1, -.27], [4.69, -.09, 1.75], [2.35, .02, 1.95], [.52, .03, 1.42]], .32)
+    body.plate(ochre, [[1.5, .24, -1.07], [4.37, .06, -.18], [4.43, .07, 1.55], [1.61, .24, 1.78]], .21)
+    body.plate(paint, [[3.37, .16, -.46], [4.42, .11, -.12], [4.57, .1, 1.66], [3.48, .16, 1.72]], .23)
+    body.plate(canvas, [[2.94, .2, -.61], [3.27, .18, -.51], [3.37, .18, 1.65], [3.04, .2, 1.66]], .1)
+    body.box(dark, [3.36, -.045, 1.79], [1.85, .19, .13])
+    body.box(paint, [3.6, .08, 1.8], [1.09, .14, .21])
+    for (let panel = 0; panel < 3; panel++) {
+      body.box(steel, [2.19 + panel * .27, .02, 1.86], [.21, .26, .31])
+      body.box(dark, [2.24, .23, .38 + panel * .32], [.49, .08, .16])
+    }
+    body.box(dark, [4.4, .01, .68], [.38, .42, 2.75])
+    body.cylinder(steel, [4.4, 0, -.67], .15, 1.47, false, 6)
+    body.box(paint, [4.4, .18, .84], [.42, .28, 1.91])
+    body.box(canvas, [4.4, .34, 1.29], [.43, .08, .24])
+    body.box(0x82faff, [4.4, .08, 2.07], [.21, .11, .08], true)
+    body.plate(ochre, [[.09, .51, -3.23], [.77, .39, -1.37], [.85, .55, 1.76], [.08, .84, 1.89]], .29)
+    body.plate(dark, [[0, .78, -2.48], [.62, .59, -1.04], [.61, .79, .7], [0, 1.27, .73]], .3)
+    body.plate(0x216078, [[0, .84, -2.37], [.54, .68, -1.07], [.53, .88, .49], [0, 1.27, .5]], .09)
+    body.cylinder(steel, [1.39, .08, .05], .81, 4.14, false, 8, .52)
+    body.cylinder(ochre, [1.39, .08, -.55], .79, 2.96, false, 8, .53)
+    body.cylinder(canvas, [1.39, .08, .66], .81, .32)
+    body.cylinder(dark, [1.39, .08, 1.68], .76, 1.6)
+    for (let rib = 0; rib < 3; rib++) body.cylinder(steel, [1.39, .08, 1.08 + rib * .32], .79, .14)
+    body.cylinder(rust, [1.39, .08, 1.98], .8, .23)
+    body.cylinder(pale, [1.39, .08, 2.22], .79, .18)
+    body.cylinder(steel, [1.39, .08, 2.42], .66, .25, false, 8, .74)
+    body.cylinder(dark, [1.39, .08, 2.56], .56, .09)
+    body.cylinder(0x008dff, [1.39, .08, 2.62], .45, .06, true)
+    body.cylinder(0xcfffff, [1.39, .08, 2.67], .31, .05, true)
+    body.face(paint, [[1.6, .41, 1.61], [2.21, 1.75, 1.97], [2.62, 1.68, 2.05], [2.27, .15, 1.94]], .81)
+    body.face(canvas, [[2.01, 1.29, 1.95], [2.09, 1.46, 2.01], [2.56, 1.39, 2.08], [2.52, 1.22, 2.06]], .86)
+    body.face(steel, [[1.83, .45, 1.93], [2.11, .84, 2.01], [2.24, .8, 2.04], [2.15, .32, 2.02]], .32)
+    for (const [across, height, depth] of [[2.27, 1.69, 2.03], [2.47, 1.63, 2.08], [2.41, .94, 2.03], [3.84, .11, 1.93]]) {
+      body.box(pale, [across, height, depth], [.084, .038, .04], false, [0, 0, -.2])
+    }
+  }
+  const ship = body.build()
+  const jets = [-1, 1].map(side => {
+    const jet = new THREE.Group()
+    jet.position.set(1.39 * side, .08, 2.7)
+    ship.add(jet)
+    glow(jet, 0x008aff, 3.1, [0, 0, .12], .69)
+    glow(jet, 0x23dfff, 1.55, [0, 0, .21], .85)
+    glow(jet, 0x287aff, 1, [0, 0, .3], .75).scale.set(5, .18, 1)
+    for (const [width, length, color, opacity] of [[.39, 2.4, 0x038fff, .55], [.28, 1.9, 0x35edff, .78], [.21, 1.35, 0xffffff, .98]]) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(width, length, 8), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }))
+      cone.rotation.x = Math.PI / 2
+      cone.position.z = length / 2
+      jet.add(cone)
+    }
+    glow(ship, 0x01ceff, .65, [side * 4.4, .18, 2])
+    return jet
+  })
+  const drill = new THREE.Group()
+  for (let blade = 0; blade < 3; blade++) {
+    const path = Array.from({ length: 24 }, (_, index) => {
+      const progress = index / 23
+      const angle = blade * Math.PI * 2 / 3 + progress * 3.8
+      const radius = progress * 5
+      return new Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, progress * 8 - 6)
+    })
+    const spiral = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path), 24, .15, 5)
+    drill.add(new THREE.Mesh(spiral, new THREE.MeshBasicMaterial({ color: 0xffd156, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })))
+  }
+  glow(drill, 0xff8019, 10, [0, 0, -5])
+  drill.visible = false
+  const guard = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshPhongMaterial({
+    color: 0x37cbff, emissive: 0x063681, flatShading: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }))
+  guard.scale.set(5.65, 2.15, 4.8)
+  guard.visible = false
+  ship.add(drill, guard)
+  return { ship, jets, drill, guard }
+}
+
+const shellShape = new THREE.IcosahedronGeometry(1, 1)
+const shellAt = (width: number, height: number, depth: number, center: Point) => new Matrix4().makeScale(width, height, depth).setPosition(...center)
+const ink = 0x1d1423
+const bone = 0xd3b88c
+
+function spine(hull: Hull, color: number, start: Point, end: Point, root: number, tip: number) {
+  const base = new Vector3(...start)
+  const path = new Vector3(...end).sub(base)
+  const segment = new THREE.CylinderGeometry(tip, root, path.length(), 5).toNonIndexed()
+  const rotation = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), path.clone().normalize())
+  hull.geometry(segment, color, new Matrix4().makeRotationFromQuaternion(rotation).setPosition(base.addScaledVector(path, .5)))
+}
+
+function paired(body: THREE.Group, part: Hull, name: 'fin' | 'jaw', [offset, height, depth]: Point) {
+  const template = part.build()
+  for (const side of [-1, 1]) {
+    const limb = template.clone()
+    limb.position.set(side * offset, height, depth)
+    limb.scale.x = side
+    limb.name = name
+    body.add(limb)
+  }
+}
+
+function waspWing(wing: Hull) {
+  wing.face(0x651c31, [[.2, .67, .68], [2.15, 1.97, .26], [4.9, 2.57, -.4], [3.34, .26, .2], [.35, -.55, 1]], .52)
+  wing.face(0xf5421b, [[.36, .75, .86], [2.14, 1.96, .51], [4.89, 2.58, -.24], [3.32, .6, .47], [1.55, .22, .83]], .25)
+  wing.face(0xffae27, [[.67, .81, .95], [2.21, 1.88, .6], [4.88, 2.55, -.12], [3.23, 1.78, .36]], .12)
+  spine(wing, 0x633336, [.33, .28, 1], [3.84, 1.75, .38], .14, .045)
+  spine(wing, 0x50313b, [2.87, 1.35, .63], [3.33, .56, .49], .09, .035)
+  wing.face(ink, [[1.43, 1.16, .95], [1.92, 1.45, .87], [2.75, .44, .73], [2.22, .28, .81]], .14)
+  wing.face(0xde2c1a, [[.46, -.25, .71], [2.57, -.41, .5], [3.4, -1.53, .25], [2.04, -1.21, .63], [1.06, -1.67, .85]], .34)
+  wing.face(0xff841b, [[1.62, -.53, .82], [2.45, -.55, .71], [3.22, -1.4, .51]], .13)
+}
+
+function moth() {
+  const body = new Hull()
+  body.geometry(shellShape, 0x4d293e, shellAt(.85, 1.65, 1.13, [0, .4, 0]))
+  for (let segment = 0; segment < 5; segment++) {
+    const width = .67 - segment * .082
+    body.geometry(shellShape, segment % 2 ? 0x944176 : 0xd5819a, shellAt(width, .7, width, [0, -.67 - segment * .62, -.27 - segment * .2]))
+  }
+  for (const side of [-1, 1]) {
+    body.frame.makeScale(side, 1, 1)
+    body.face(0xffdaa3, [[0, 1.82, 1.38], [.74, 1.54, 1.04], [.91, .53, 1.39], [.29, -.58, 1.94], [0, -.94, 1.88]], .96)
+    body.face(ink, [[.11, .68, 1.83], [.57, 1.13, 1.6], [.7, .46, 1.75], [.22, .03, 1.93]], .52)
+    body.geometry(shellShape, 0xff5e9c, shellAt(.105, .19, .11, [.39, .49, 1.89]), true)
+    spine(body, ink, [.2, -.22, 1.92], [.06, -2.33, 2.75], .14, .015)
+    spine(body, bone, [.34, 1.19, 0], [1.27, 3.48, 1.07], .11, .04)
+    for (let barb = 0; barb < 6; barb++) {
+      const root: Point = [.6 + barb * .13, 1.84 + barb * .32, .3 + barb * .15]
+      spine(body, 0xf5ac97, root, [root[0] + .44, root[1] + .19, root[2]], .082, .012)
+    }
+  }
+  const insect = body.build()
+  const wing = new Hull()
+  wing.frame.makeScale(1.24, 1, 1)
+  wing.face(ink, [[0, .56, .42], [2.23, 3.4, -.44], [4.35, 3.96, -.84], [4.29, .97, -.24], [3, -.43, .59], [.28, -.78, .6]], .46)
+  wing.face(0x9146e9, [[.18, .63, .77], [2.35, 3.21, -.16], [4.2, 3.73, -.6], [4.01, 1, .17], [2.79, -.13, .76]], .32)
+  wing.face(0xf48bd2, [[.42, .58, .91], [2.37, 3.15, -.02], [4.05, 3.58, -.39], [2.31, 2.48, .4]], .15)
+  wing.face(0xc12383, [[.21, -.42, .53], [3.07, -.27, .19], [3.64, -1.54, -.56], [2.88, -3.49, -.18], [1.36, -1.69, .6]], .45)
+  wing.face(0xfb91e6, [[.6, -.55, .79], [2.92, -.49, .42], [3.26, -1.37, .08], [2.35, -1.09, .44]], .18)
+  wing.face(0x5b267d, [[1.11, -.84, .78], [2.49, -1.32, .4], [2.86, -3.42, .05]], .17)
+  wing.cylinder(ink, [2.55, 1.41, .59], 1, .77, false, 7)
+  wing.cylinder(0xffbf93, [2.55, 1.41, 1], .7, .14, false, 7)
+  wing.cylinder(0x511c66, [2.46, 1.35, 1.1], .42, .14, false, 7)
+  for (let spot = 0; spot < 4; spot++) {
+    wing.cylinder(bone, [3.73 - spot * .07, 2.8 - spot * .5, .1 + spot * .12], .19 - spot * .024, .26, false, 5)
+    spine(wing, 0x592747, [.4, -.6, .91], [1.74 + spot * .43, -1.87 + spot * .17, .64], .092, .034)
+  }
+  wing.face(0xa12f72, [[2.38, -1.95, .32], [3.11, -2.51, .29], [2.16, -4.83, -.33], [1.49, -5.44, -.75]], .21)
+  wing.face(0xff9882, [[2.78, -2.49, .43], [2.87, -2.88, .4], [1.56, -5.25, -.47]], .1)
+  paired(insect, wing, 'fin', [.49, 0, 0])
+  return insect
+}
+
+function beetle() {
+  const body = new Hull()
+  body.geometry(shellShape, 0x092535, shellAt(3.15, 2.15, 2.81, [0, 0, -.48]))
+  body.geometry(shellShape, 0x166677, shellAt(2.6, 1.94, 2.56, [0, .66, .57]))
+  body.geometry(shellShape, 0x143c48, shellAt(2.19, 1.54, 1.21, [0, -.36, 2.13]))
+  body.cylinder(0x351b25, [0, -.58, 3.19], 1.05, .58, false, 9)
+  body.cylinder(0xee6815, [0, -.58, 3.53], .72, .17, true, 9)
+  body.cylinder(ink, [0, -.58, 3.65], .55, .17, false, 9)
+  body.cylinder(0xffcb4a, [0, -.58, 3.74], .23, .06, true, 9)
+  for (const side of [-1, 1]) {
+    body.frame.makeScale(side, 1, 1)
+    body.face(0x1a9486, [[0, 2.76, 1.07], [1.77, 1.97, 1.57], [2.06, .63, 2.89], [0, .45, 3.49]], .81)
+    body.face(0xc7eb5a, [[.73, .44, 3.41], [2, .66, 2.92], [1.71, .29, 3.16], [1.02, .14, 3.42]], .18, true)
+    for (let leg = 0; leg < 3; leg++) {
+      const knee: Point = [2.76 + leg * .67, -1.33 + leg * .42, 1.91 - leg * 1.45]
+      spine(body, 0x334d54, [1.05, -.71, 1.13 - leg], knee, .55, .4)
+      spine(body, 0x176b68, knee, [2.4 + leg * .98, -2.97 + leg * .42, knee[2] + .52], .43, .04)
+    }
+  }
+  const insect = body.build()
+  const jaw = new Hull()
+  spine(jaw, 0x064b56, [0, 0, 0], [.73, 1.89, .81], .64, .46)
+  spine(jaw, 0x177879, [.73, 1.89, .81], [.46, 3.48, 1.73], .47, .26)
+  spine(jaw, bone, [.46, 3.48, 1.73], [-.74, 4.22, 2.26], .29, .01)
+  spine(jaw, bone, [.66, 2.25, 1.13], [-.16, 2.71, 1.31], .26, .008)
+  paired(insect, jaw, 'jaw', [1.33, -.58, 2.06])
+  const wing = new Hull()
+  wing.geometry(shellShape, 0x0b223e, shellAt(1.83, 2.41, 1.85, [1.64, .28, -.18]))
+  wing.geometry(shellShape, 0x007389, shellAt(1.72, 2.16, 1.64, [1.77, .63, .29]))
+  wing.face(0x21c3af, [[.55, 1.26, 1.55], [1.39, 2.71, .92], [2.6, 2.31, .98], [3.43, .77, .87], [1.87, 1.53, 1.99]], .41)
+  wing.face(0x16223d, [[.56, .36, 1.68], [1.74, .89, 2.02], [3.24, .34, 1.45], [3.11, -.12, 1.46], [1.72, .35, 2.09]], .19)
+  for (let ridge = 0; ridge < 3; ridge++) {
+    spine(wing, 0x07344a, [1.04 + ridge * .36, 2.19, 1.48], [1.54 + ridge * .42, .81, 2], .095, .055)
+  }
+  wing.face(0x08627d, [[.72, -.53, 1.38], [2.81, -.79, 1.26], [2.16, -2.35, .31], [1.02, -1.92, .87]], .64)
+  wing.face(0x32b8ac, [[1.19, -.82, 1.54], [2.57, -.96, 1.37], [2.18, -1.51, 1.06]], .14)
+  paired(insect, wing, 'fin', [.88, .15, .12])
+  return insect
+}
+
+function wasp() {
+  const shell = 0xec3216, eyes = 0xffce23
+  const body = new Hull()
+  body.geometry(shellShape, ink, shellAt(1.58, 1.69, 2.39, [0, -.12, 0]))
+  body.geometry(shellShape, shell, shellAt(1.62, 1.57, 1.94, [0, .39, .23]))
+  body.geometry(shellShape, 0x34202c, shellAt(1.37, 1.44, 1.3, [0, -.28, 1.8]))
+  body.geometry(shellShape, ink, shellAt(.76, .83, .63, [0, -.88, 2.58]))
+  for (let segment = 0; segment < 4; segment++) {
+    const girth = 1.04 - segment * .15
+    body.geometry(shellShape, segment % 2 ? ink : shell, shellAt(girth, girth, .92, [0, -.78 - segment * .49, -1.56 - segment * .56]))
+  }
+  spine(body, 0x48343b, [0, -2.19, -3.17], [0, -3.52, -3.83], .44, .01)
+  for (const side of [-1, 1]) {
+    body.frame.makeScale(side, 1, 1)
+    body.face(shell, [[.03, .75, 2.95], [.01, 1.93, 1.47], [1.16, 1.48, 1.74], [1.49, .75, 2.11], [.92, .87, 2.66]], .76)
+    body.geometry(shellShape, ink, shellAt(.72, .91, .69, [.92, .02, 2.19]))
+    body.geometry(shellShape, eyes, shellAt(.48, .65, .44, [1.02, .03, 2.55]))
+    for (const [across, height, depth, radius] of [[.32, .36, 2.98, .21], [.36, -.14, 3.04, .15], [.74, .91, 2.73, .13], [1.16, .17, 2.95, .15], [.94, -.19, 2.97, .12]]) {
+      body.geometry(shellShape, eyes, shellAt(radius, radius, radius, [across, height, depth]), true)
+    }
+    spine(body, 0x73333b, [.26, -.66, 3.1], [.45, -1.4, 3.48], .19, .11)
+    spine(body, bone, [.45, -1.4, 3.48], [.13, -1.83, 3.64], .12, .005)
+    spine(body, ink, [.53, 1.24, 1.83], [.96, 2.66, 1.34], .17, .11)
+    spine(body, 0x714336, [.96, 2.66, 1.34], [2.45, 3.51, 1.78], .13, .04)
+    spine(body, bone, [2.45, 3.51, 1.78], [3.33, 3.47, 2.16], .06, .003)
+    for (let leg = 0; leg < 3; leg++) {
+      const knee: Point = [1.91 + leg * .74, -1.51 + leg * .61, 2.36 - leg * 1.61]
+      const ankle: Point = [1.42 + leg * 1.36, -3.37 + leg * .51, 3.42 - leg * 1.87]
+      spine(body, ink, [.79, -.94, 1.65 - leg * 1.1], knee, .29, .16)
+      spine(body, leg === 1 ? shell : 0x543744, knee, ankle, .19, .076)
+      spine(body, bone, ankle, [ankle[0] - .4, ankle[1] - .59, ankle[2] + .16], .093, .003)
+      spine(body, 0x9e795b, knee, [knee[0] + .27, knee[1] + .26, knee[2]], .12, .005)
+    }
+  }
+  const insect = body.build()
+  const wing = new Hull()
+  waspWing(wing)
+  paired(insect, wing, 'fin', [.83, 0, 0])
+  const jaw = new Hull()
+  spine(jaw, 0x733735, [0, .13, 0], [.42, -.54, .61], .38, .28)
+  spine(jaw, 0xbb894f, [.42, -.54, .61], [.14, -1.32, 1.13], .3, .18)
+  spine(jaw, bone, [.14, -1.32, 1.13], [-.72, -1.73, 1.48], .19, .004)
+  spine(jaw, bone, [.3, -.99, .99], [-.15, -1.04, 1.18], .13, .009)
+  paired(insect, jaw, 'jaw', [.85, -.64, 2.35])
+  glow(insect, eyes, 4.6, [0, .04, 3.04], .23)
+  return insect
+}
+
+export const swarm = {
+  wasp: wasp(),
+  moth: moth(),
+  beetle: beetle(),
+}
