@@ -33,8 +33,8 @@ export function stationMouth(): Freighter {
     const paint = paints[(panel * 3) % paints.length]
     if (panel < 6) obstacle([-672, 0, 0], [36, 1206, 1206 * Math.tan(Math.PI / 12)])
     obstacle([-215, 625, 0], [810, 70, 352])
-    obstacle([229, 636, 0], [78, 120, 372])
-    obstacle([-670, 642, 0], [100, 108, 372])
+    obstacle([229, 635.5, 0], [78, 119, 372])
+    obstacle([-670, 641.5, 0], [100, 107, 372])
     hull.box(panel % 2 ? 0x475561 : iron, [-215, 626, 0], [810, 64, 352])
     hull.box(coal, [-670 + stagger / 2, 642, 0], [100 - stagger, 104, 372])
     hull.box(iron, [227 + stagger / 2, 636, 0], [74 + stagger, 116, 372])
@@ -141,7 +141,7 @@ export function stationMouth(): Freighter {
     if (panel % 3) continue
     obstacle([210, 430, 0], [40, 300, 44])
     for (const side of [-1, 1]) {
-      for (const edge of [-1, 1]) hull.box(steel, [210 + side * 17, 440, edge * 19], [6, 284, 6])
+      for (const edge of [-1, 1]) hull.box(steel, [210 + side * 17, 440, edge * 19], [5.8, 284, 6])
       for (let cell = 0; cell < 7; cell++) {
         const slope = cell % 2 ? -.76 : .76
         const radius = 322 + cell * 38
@@ -149,9 +149,9 @@ export function stationMouth(): Freighter {
         hull.box(iron, [210, radius, side * 18], [5, 50, 5], false, [0, 0, slope * .94])
       }
       hull.box(oxide, [210, 297, side * 16], [39, 34, 11])
-      hull.box(amber, [229, 294, side * 16], [2, 16, 5], true)
+      hull.box(amber, [229, 294, side * 16], [1.8, 16, 5], true)
     }
-    hull.box(coal, [210, 295, 0], [35, 29, 28])
+    hull.box(coal, [210, 295, 0], [35, 30, 20])
     hull.box(cyan, [228, 294, 0], [3, 9, 21], true)
     hull.box(brass, [210, 566, 0], [39, 28, 43])
     lights.push(world([230, 294, 0]))
