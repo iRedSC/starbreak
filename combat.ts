@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { drillReach, Flight, Input } from './flight'
-import { captorKind, Course, createSwarm, Raider, Reinforcements } from './swarm'
+import { captorKind, createSwarm, Flock, Raider, Reinforcements } from './swarm'
+import { Course } from './choreography'
+import type { Freighter } from './freighter'
 import { Obstacles } from './orbit'
 import { Sound } from './sound'
 import { Barrage } from './volley'
@@ -81,6 +83,7 @@ type Shot = { mesh: THREE.Group, path: THREE.Ray, limit: number, traveled: numbe
 export class Combat {
   enemies: Raider[]
   private reinforcements: Reinforcements
+  private flock: Flock
   readonly totalEnemies: number
   get defeated() { return this.totalEnemies - this.reinforcements.pending - this.enemies.length }
   get waveNumber() { return this.reinforcements.waveNumber }
@@ -121,10 +124,12 @@ export class Combat {
   kill = 0
   pauseFrame = 0
 
-  constructor(private scene: THREE.Scene, private pilot: Flight, private obstacles: Obstacles, private sound: Sound, level: Level, public score = 0) {
-    const course = new Course(level.envelope)
-    this.enemies = createSwarm(course)
-    this.reinforcements = new Reinforcements(this.enemies.length, level.wings, course)
+  /** `colliders` are the landmark's solid boxes, in its own space, as built for this level. */
+  constructor(private scene: THREE.Scene, private pilot: Flight, private obstacles: Obstacles, private sound: Sound, level: Level, colliders: Freighter['colliders'], public score = 0) {
+    const course = new Course(level.dance, colliders)
+    this.flock = new Flock(course)
+    this.enemies = createSwarm(course, this.flock)
+    this.reinforcements = new Reinforcements(this.enemies.length, level.wings, course, this.flock)
     this.totalEnemies = this.enemies.length + this.reinforcements.total
     this.scene.add(this.group)
     this.group.add(this.effects, this.pickups, this.lance)
@@ -379,6 +384,7 @@ export class Combat {
       this.finale += delta
       this.pilot.immune = Math.max(this.pilot.immune, 1)
     }
+    this.flock.update(this.elapsed, this.pilot, this.obstacles, this.reinforcements.pressure)
     this.barrage.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, this.reinforcements.pressure)
     this.tractor.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound)
     this.snares.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, enemy => this.tractor.busy(enemy))

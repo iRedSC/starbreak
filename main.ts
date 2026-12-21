@@ -20,7 +20,7 @@ const requested = Number(new URLSearchParams(location.search).get('level')) - 1
 let stage = Number.isInteger(requested) && requested >= 0 && requested < levels.length ? requested : 0
 let world = buildLevel(scene, levels[stage])
 let pilot = new Flight(scene, world.obstacles, sound)
-let battle = new Combat(scene, pilot, world.obstacles, sound, levels[stage])
+let battle = new Combat(scene, pilot, world.obstacles, sound, levels[stage], world.colliders)
 /** The score you arrived at this level with, which a retry gives back. */
 let entryScore = 0
 /** 'cleared' is the bonus tally over the live scene; 'jumping' is the flight out to the next level. */
@@ -82,7 +82,7 @@ function enter(index: number, score: number, life?: LifeState) {
   const level = levels[index]
   world = buildLevel(scene, level)
   pilot = new Flight(scene, world.obstacles, sound, life)
-  battle = new Combat(scene, pilot, world.obstacles, sound, level, score)
+  battle = new Combat(scene, pilot, world.obstacles, sound, level, world.colliders, score)
   sound.track(level.music)
   element('sector').textContent = level.sector
   element('place').textContent = level.name
@@ -91,18 +91,19 @@ function enter(index: number, score: number, life?: LifeState) {
   resize()
 }
 
-const levelButtons = levels.map((level, index) => {
-  const button = element('levels').appendChild(document.createElement('button'))
+// The picker appears twice: in the header for the start screen, and in the pause dialog, which covers the header.
+const levelButtons = ['levels', 'levels-menu'].flatMap(place => levels.map((level, index) => {
+  const button = element(place).appendChild(document.createElement('button'))
   button.textContent = String(index + 1)
   button.title = `${level.name} (${index + 1})`
   button.setAttribute('aria-label', `Level ${index + 1}: ${level.name}`)
   button.onclick = () => pick(index)
-  return button
-})
+  return { button, index }
+}))
 
-/** Lights the current level's button and keeps the address pointing at it, so a reload stays on the level under test. */
+/** Lights the current level's buttons and keeps the address pointing at it, so a reload stays on the level under test. */
 function markLevel() {
-  levelButtons.forEach((button, index) => button.setAttribute('aria-current', String(index === stage)))
+  for (const { button, index } of levelButtons) button.setAttribute('aria-current', String(index === stage))
   history.replaceState(null, '', stage ? `?level=${stage + 1}` : location.pathname)
 }
 markLevel()

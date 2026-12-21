@@ -1,8 +1,9 @@
-import { MathUtils, Quaternion, Vector3 } from 'three'
+import { CatmullRomCurve3, MathUtils, Quaternion, Vector3 } from 'three'
+import type { Course, Track } from './choreography'
 import { flyEmitter, glow, lanternEmitter, swarm, warpTrail, weaverEmitter } from './models'
 import type { Kind } from './lives'
 import { Detour } from './detour'
-import { hauler, type Obstacles } from './orbit'
+import type { Obstacles } from './orbit'
 import { drillSpeed, type Flight } from './flight'
 
 export type Species = keyof typeof swarm
@@ -25,8 +26,6 @@ const hover = {
 } as const
 type Hoverer = keyof typeof hover
 export const hovers = (species: Species): species is Hoverer => species in hover
-/** Bugs that choose their own position relative to you, instead of flying a route around the landmark. */
-const roams = (species: Species): species is Hoverer | 'dragonfly' => hovers(species) || species === 'dragonfly'
 /** The dragonfly dashes to a new spot near you this often, at this speed, and hangs there in between. */
 const dartEvery = 1.5
 const dartPace = 215
@@ -35,150 +34,166 @@ const transitTime = .94
 type Transit = { trail: typeof warpTrail, axis: Quaternion, offset: Vector3, landing: number }
 const tau = Math.PI * 2
 const phrase = 8.4
-/**
- * Everything below is laid out in the landmark's own space: +X is the side facing the spawn,
- * +Y is up, and its long axis is Z.
- */
-const haulerTurn = new Quaternion().setFromRotationMatrix(hauler)
+/** How each route-flying species moves, in m/s: along an entry path, back to its slot, and down a dive. */
+const flight = {
+  wasp: { enter: 150, hold: 150, dive: 178 },
+  hornet: { enter: 165, hold: 160, dive: 188 },
+  moth: { enter: 118, hold: 120, dive: 128 },
+} as const
+type Flier = keyof typeof flight
+const flies = (species: Species): species is Flier => species in flight
 
-/** The box a landmark fits inside, in its own space. Every bug route is generated from it. */
-export type Envelope = { x: number, bottom: number, top: number, z: number }
+/** What a route-flying bug is doing. Each stage carries only what is true during it. */
+type Step =
+  /** Following its wave's entry path, single file. */
+  | { stage: 'entering', track: Track, travelled: number }
+  /** Flying to its formation slot, or keeping it. */
+  | { stage: 'holding' }
+  /** Committed to an attack run with its squad. It waits out `delay` in formation first, so the squad peels off in order. */
+  | { stage: 'diving', path: CatmullRomCurve3, length: number, travelled: number, delay: number }
 
-/** Opening formation: [species, toward the viewer, height above the landmark's top, along its length as a fraction, side]. */
-const formation: [Species, number, number, number, -1 | 1][] = [
-  ['wasp', 34, 81, -.29, 1], ['beetle', 40, 65, .45, 1],
-  ['moth', 14, 101, -.71, -1], ['wasp', 34, 91, .12, -1],
-  ['moth', 14, 105, .71, 1], ['beetle', 44, 61, -.74, -1],
-]
-const lapAhead = new Vector3()
+/** One route-flying bug's place in the dance: its formation slot and what it is doing right now. */
+export class Routine {
+  private step: Step
+  private target = new Vector3()
 
-/** The flight routes around one landmark, sized to its envelope. */
-export class Course {
-  private nearX: number
-  private farX: number
-  private lowY: number
-  private highY: number
-  private reach: number
-  private middle: number
-  private spread: number
-
-  constructor(envelope: Envelope) {
-    this.nearX = envelope.x + 51
-    this.farX = -.3 * envelope.x
-    this.middle = (envelope.bottom + envelope.top) / 2
-    this.lowY = this.middle - 20
-    this.highY = envelope.top + 48
-    this.reach = envelope.z + 55
-    // A short landmark still gets a formation wide enough that the bugs do not sit on top of each other.
-    this.spread = Math.max(envelope.z, 125)
-    this.slots = formation.map(([species, toward, above, along, side]) =>
-      ({ species, side, start: new Vector3(toward, envelope.top + above, along * this.spread).applyMatrix4(hauler) }))
+  /** With `entry` it flies in along that path first; without, it starts in formation. A `spiral` bug corkscrews along its entry. */
+  constructor(private course: Course, readonly slot: number, private species: Flier, entry: Track | null, private spiral: boolean) {
+    this.step = entry ? { stage: 'entering', track: entry, travelled: 0 } : { stage: 'holding' }
   }
 
-  /** Where each bug of the opening formation perches, above the landmark and silhouetted against the sky. */
-  readonly slots: { species: Species, side: -1 | 1, start: Vector3 }[]
+  /** In a dive and past its wait, so it is actually on its attack run. */
+  get diving() { return this.step.stage === 'diving' && this.step.delay <= 0 }
+  get holding() { return this.step.stage === 'holding' }
+  /** Committed to a dive, whether already flying it or waiting its turn to peel off. */
+  get attacking() { return this.step.stage === 'diving' }
+  /** The fastest it will move to keep up with where it is meant to be. */
+  get pace() {
+    const speeds = flight[this.species]
+    return 1.3 * (this.step.stage === 'entering' ? speeds.enter : this.step.stage === 'diving' ? speeds.dive : speeds.hold)
+  }
+
+  /** Where it first appears. */
+  start() {
+    return this.step.stage === 'entering' ? this.step.track.at(0, new Vector3(), this.spiral) : this.course.slot(this.slot, 0, new Vector3())
+  }
+
+  /** Its formation slot at `time`. */
+  rest(time: number, out: Vector3) { return this.course.slot(this.slot, time, out) }
+
+  /** Send it down an attack run. Only a bug in formation can go; returns whether it did. */
+  dive(path: CatmullRomCurve3, delay: number) {
+    if (this.step.stage !== 'holding') return false
+    this.step = { stage: 'diving', path, length: path.getLength(), travelled: 0, delay }
+    return true
+  }
+
+  /** Break off a dive, for example after clipping the landmark, and head back to formation. */
+  abort() {
+    if (this.step.stage === 'diving') this.step = { stage: 'holding' }
+  }
 
   /**
-   * One lap around the landmark, in its own space: a low pass along the near face, up around one end,
-   * back over the top, and down around the other end. Never hides behind it.
+   * Sets `velocity` toward where it should be now. Returns that point, or null while it is committed
+   * to a dive and will not steer around anything.
    */
-  lap(angle: number, out: Vector3) {
-    const turn = Math.cos(angle)
-    return out.set(
-      (this.nearX + this.farX) / 2 + (this.nearX - this.farX) / 2 * turn,
-      (this.lowY + this.highY) / 2 - (this.highY - this.lowY) / 2 * turn,
-      -this.reach * Math.sin(angle),
-    )
-  }
-
-  /** The direction pointing away from the landmark's long axis at `point`. */
-  outward(point: Vector3, out: Vector3) {
-    return out.set(point.x, point.y - this.middle - 5, 0).normalize()
+  steer(time: number, position: Vector3, velocity: Vector3, delta: number, goal: Vector3) {
+    const { step } = this
+    const speeds = flight[this.species]
+    let committed = false
+    if (step.stage === 'entering') {
+      step.travelled += speeds.enter * delta
+      step.track.at(step.travelled, goal, this.spiral)
+      if (step.travelled >= step.track.length) this.step = { stage: 'holding' }
+    } else if (step.stage === 'diving' && step.delay <= 0) {
+      step.travelled += speeds.dive * delta
+      step.path.getPointAt(Math.min(1, step.travelled / step.length), goal)
+      committed = true
+      if (step.travelled >= step.length) this.step = { stage: 'holding' }
+    } else {
+      if (step.stage === 'diving') step.delay -= delta
+      this.course.slot(this.slot, time, goal)
+    }
+    velocity.copy(goal).sub(position).multiplyScalar(1 / delta).clampLength(0, this.pace)
+    return committed ? null : goal
   }
 }
 
-function formationOffset(time: number, species: Species, side: number, out: Vector3) {
-  const beat = time * tau / phrase
-  const wasp = species !== 'moth'
-  const progress = MathUtils.smoothstep(time % phrase, wasp ? .28 : 1.36, wasp ? 5.86 : 7.46)
-  const angle = tau * progress
-  const open = 1 - Math.cos(angle)
-  const lift = Math.sin(angle)
-  const swing = Math.sin(beat * 2)
-  out.set(19 * swing, 6 * Math.sin(beat * 4), 5 * swing)
-  out.x += (wasp ? 33 : 30) * open + side * ((wasp ? 26 : 9) * Math.sin(angle * 2) - 30 * open)
-  out.y += side * (wasp ? 32 : 39) * lift - (wasp ? 19 : 27) * open
-  out.z += (wasp ? 14 : 19) * open + side * 23 * lift
-  // Authored as (lateral, vertical, toward-viewer); on the hull that is (toward-viewer, vertical, along-spine).
-  return out.set(out.z, out.y, out.x).applyQuaternion(haulerTurn)
-}
+const upward = new Vector3(0, 1, 0)
 
-class StationRun {
-  private clock = 0
-  private nextDive = 4.2
-  private pass: { heading: Vector3, remaining: number } | null = null
-  private outward = new Vector3()
-  private beside = new Vector3()
+/**
+ * The formation and its attack runs. Bugs hold numbered slots, and every few seconds a squad of up to
+ * three neighbours peels off together and dives at you: the leader straight down your throat, a wingman
+ * either side, then all three loop back to their slots.
+ */
+export class Flock {
+  private seats: (Raider | 'reserved' | null)[]
+  private nextDive = 7
+  private turn = 0
+  private aim = new Vector3()
+  private side = new Vector3()
 
-  /** `twist` is the hornet's lap: the wasp's route with a corkscrew wound around it, and no dives. */
-  constructor(private course: Course, private phase: number, private direction: number, private path: 'patrol' | 'dive' | 'glide' | 'twist') {}
-
-  get diving() { return this.pass !== null }
-  get pace() { return this.path === 'glide' ? 118 : this.path === 'twist' ? 185 : 154 }
-
-  /** Break off a dive, for example after clipping the hull. */
-  abort() {
-    if (!this.pass) return
-    this.pass = null
-    this.nextDive = this.clock + 3.85
+  constructor(private course: Course) {
+    this.seats = Array.from({ length: course.slots }, () => null)
   }
 
-  private route(out: Vector3) {
-    const glide = this.path === 'glide'
-    const duration = glide ? 4.85 : 3.7
-    const curling = MathUtils.clamp(this.clock - .48, 0, duration)
-    const curl = tau * curling / duration
-    const sweep = (this.clock - curling * .88) * (glide ? .74 : .46)
-    const arc = glide ? .51 * Math.sin(sweep) : sweep * (this.path === 'patrol' ? .72 : 1)
-    const angle = this.phase + this.direction * (arc + .23 * Math.sin(curl))
-    this.course.lap(angle, out)
-    const ahead = this.course.lap(angle + .01 * this.direction, lapAhead).sub(out).normalize()
-    const outward = this.course.outward(out, this.outward)
-    // Entry loop-the-loop, rolling outward away from the hull so it never clips the ship.
-    const loop = 34
-    out.addScaledVector(ahead, loop * Math.sin(curl)).addScaledVector(outward, loop * (1 - Math.cos(curl)))
-    const swell = 9 * Math.sin(angle * 3) + (glide ? 26 * Math.sin(2 * sweep) + 16 * (1 - Math.cos(sweep)) : 0)
-    out.addScaledVector(outward, swell)
-    if (this.path === 'twist') {
-      // A corkscrew around the route: always on the far side of it from the landmark or beside it, never inside.
-      const wind = this.clock * 3.1
-      out.addScaledVector(outward, 20 * (1 + Math.cos(wind))).addScaledVector(this.beside.crossVectors(ahead, outward), 20 * Math.sin(wind))
-    }
-    return out.applyMatrix4(hauler)
+  /** Holds the lowest free slot for a bug that is about to be created. */
+  reserve() {
+    const slot = this.seats.indexOf(null)
+    if (slot < 0) throw new Error('The formation has no free slot; the level needs more than ' + this.seats.length)
+    this.seats[slot] = 'reserved'
+    return slot
   }
 
-  start() { return this.route(new Vector3()) }
+  seat(slot: number, raider: Raider) { this.seats[slot] = raider }
 
-  /** Sets `velocity`, and returns the point it is flying to, or null while committed to a dive. */
-  steer(position: Vector3, pilot: Flight, velocity: Vector3, obstacles: Obstacles, delta: number, goal: Vector3) {
-    this.clock += delta
-    if (this.path === 'dive' && !this.pass && this.clock > this.nextDive) {
-      const approach = pilot.position.clone().sub(position)
-      const range = approach.length()
-      const behind = range > 95 && range < 710 && approach.dot(pilot.forward) < -range * .32
-      if (behind && obstacles.distance(position, goal.copy(approach).normalize(), range) >= range - 2) {
-        approach.addScaledVector(pilot.velocity, Math.min(1.1, range / 170))
-        this.pass = { remaining: (approach.length() + 75) / 170, heading: approach.setLength(170) }
-      }
-    }
-    if (this.pass) {
-      velocity.copy(this.pass.heading)
-      this.pass.remaining -= delta
-      if (this.pass.remaining <= 0) this.abort()
-      return null
-    }
-    velocity.copy(this.route(goal)).sub(position).multiplyScalar(1 / delta).clampLength(0, this.pace)
-    return goal
+  /** `pressure` runs from 0 at the start of a level to 1 at its last wave; dives come faster as it rises. */
+  update(time: number, pilot: Flight, obstacles: Obstacles, pressure: number) {
+    this.seats.forEach((seat, slot) => {
+      if (seat instanceof Raider && !seat.health) this.seats[slot] = null
+    })
+    if (time < this.nextDive || !pilot.lives) return
+    this.nextDive = time + 1
+    // One squad at a time: the next waits until the last is nearly all home.
+    if (this.seats.filter(seat => seat instanceof Raider && seat.away).length > 1) return
+    const ready = this.seats.filter((seat): seat is Raider => seat instanceof Raider && seat.settled)
+    if (!ready.length) return
+    const leader = ready[this.turn++ % ready.length]
+    // Wingmen are the nearest settled bugs of the leader's kind, so the squad leaves from one part of the formation.
+    const wingmen = ready
+      .filter(raider => raider !== leader && raider.species === leader.species)
+      .sort((a, b) => a.position.distanceToSquared(leader.position) - b.position.distanceToSquared(leader.position))
+      .slice(0, 2)
+    const speed = flight[leader.species as Flier].dive
+    const toPilot = this.aim.subVectors(pilot.position, leader.position)
+    const range = toPilot.length()
+    // Aim at where you will be if you hold your course, most of the way: turning still beats it.
+    const target = pilot.position.clone().addScaledVector(pilot.velocity, .6 * range / speed)
+    const run = this.aim.subVectors(target, leader.position)
+    const reach = run.length()
+    if (reach < 90 || reach > 760 || obstacles.distance(leader.position, run.normalize(), reach) < reach - 2) return
+    const side = this.side.crossVectors(run, upward)
+    if (side.lengthSq() < .01) side.set(1, 0, 0)
+    side.normalize()
+    const hand = this.turn % 2 ? 1 : -1
+    ;[leader, ...wingmen].forEach((raider, place) => {
+      // The leader flies the centre line; wingmen fly 26 either side of it.
+      const wing = side.clone().multiplyScalar(place === 0 ? 0 : place === 1 ? 26 : -26)
+      const from = raider.position
+      const path = new CatmullRomCurve3([
+        from.clone(),
+        // Peel out and up away from the formation before turning in.
+        from.clone().addScaledVector(side, 55 * hand).addScaledVector(upward, 28).addScaledVector(run, -18),
+        from.clone().lerp(target, .5).addScaledVector(side, 42 * hand).add(wing),
+        target.clone().add(wing),
+        target.clone().addScaledVector(run, 125).addScaledVector(upward, -24).add(wing),
+        // Pull up and around, then home.
+        target.clone().addScaledVector(run, 200).addScaledVector(side, 130 * hand).addScaledVector(upward, 75),
+        raider.home(time, new Vector3()),
+      ], false, 'centripetal')
+      if (raider.launch(path, place * .28)) raider.readyAt = time + .55 + place * .4
+    })
+    this.nextDive = time + MathUtils.lerp(6.2, 3.6, pressure)
   }
 }
 
@@ -213,7 +228,8 @@ export class Raider {
   flash = 0
   readyAt: number
 
-  constructor(readonly species: Species, private index: number, start: Vector3, private side: -1 | 1, private run?: StationRun) {
+  /** Route-flying bugs (wasp, moth, hornet) are given a `run`; bugs that pick their own position are not. */
+  constructor(readonly species: Species, private index: number, start: Vector3, private side: -1 | 1, private run?: Routine) {
     this.body = swarm[species].clone()
     this.integrity = durability[species]
     this.fins = this.body.children.filter(part => part.name === 'fin')
@@ -328,9 +344,20 @@ export class Raider {
   }
 
   idle(time: number, eye: Vector3) {
-    this.position.y = this.start.y + 1.45 * Math.sin(time * .83 + this.index)
+    if (this.run) this.run.rest(time, this.position)
+    else this.position.y = this.start.y + 1.45 * Math.sin(time * .83 + this.index)
     this.pose(time, eye)
   }
+
+  /** Out on an attack run with its squad, including the moment it waits its turn to peel off. */
+  get away() { return this.run !== undefined && !this.run.holding && !this.arriving && this.run.attacking }
+  /** In formation and close to its slot, so it can be picked for a dive. */
+  get settled() { return this.run !== undefined && this.run.holding && this.near }
+  private near = false
+  /** Its formation slot at `time`; only route-flying bugs have one. */
+  home(time: number, out: Vector3) { return this.run ? this.run.rest(time, out) : out.copy(this.position) }
+  /** Send it down an attack run; returns whether it went. */
+  launch(path: CatmullRomCurve3, delay: number) { return this.run?.dive(path, delay) ?? false }
 
   get drillRadius() { return this.radius * .67 + 2.3 }
   get diving() { return this.run?.diving ?? false }
@@ -373,8 +400,9 @@ export class Raider {
     // `goal` is where this bug is trying to get to; null means it is committed to a straight line.
     let goal: Vector3 | null, pace: number
     if (this.run) {
-      goal = this.run.steer(position, pilot, velocity, obstacles, delta, this.goal)
+      goal = this.run.steer(time, position, velocity, delta, this.goal)
       pace = this.run.pace
+      this.near = goal !== null && goal.distanceToSquared(position) < 900
     } else if (this.species === 'dragonfly') {
       // Dashes to a spot near where you are heading, hangs there dead still, then dashes again.
       if (time >= this.dartAt) {
@@ -407,10 +435,10 @@ export class Raider {
         goal = null
       }
     } else {
-      pace = this.species === 'wasp' ? 164 : 110
-      formationOffset(time, this.species, this.side, offset)
-      goal = this.goal.copy(offset).add(this.start)
-      velocity.copy(goal).sub(position).multiplyScalar(1 / delta).clampLength(0, pace)
+      // A route-flying bug with no routine has nowhere to be; it holds still rather than guessing.
+      velocity.setScalar(0)
+      goal = null
+      pace = 0
     }
     const contact = this.radius * .72
     if (goal) this.detour.steer(position, goal, velocity, pace, contact, obstacles, delta)
@@ -430,11 +458,18 @@ export class Raider {
   }
 }
 
-export function createSwarm(course: Course) {
-  const enemies = course.slots.map(({ species, start, side }, index) => new Raider(species, index, start, side))
-  for (const phase of [3.34, 3.55]) {
-    const run = new StationRun(course, phase, 1, 'patrol')
-    enemies.push(new Raider('wasp', enemies.length, run.start(), 1, run))
+/** The bugs already on station when a level starts: a formation of six, and two beetles hovering off its ends. */
+export function createSwarm(course: Course, flock: Flock) {
+  const opening: Flier[] = ['wasp', 'wasp', 'moth', 'moth', 'wasp', 'wasp']
+  const enemies = opening.map((species, index) => {
+    const slot = flock.reserve()
+    const routine = new Routine(course, slot, species, null, false)
+    const raider = new Raider(species, index, routine.start(), index % 2 ? -1 : 1, routine)
+    flock.seat(slot, raider)
+    return raider
+  })
+  for (const slot of [course.slots - 1, course.slots - 2]) {
+    enemies.push(new Raider('beetle', enemies.length, course.slot(slot, 0, new Vector3()), slot % 2 ? -1 : 1))
   }
   return enemies
 }
@@ -446,7 +481,7 @@ export class Reinforcements {
   private member = 0
   private next = 3.6
   private launched = 0
-  constructor(private openingSize: number, private wings: readonly (readonly Species[])[], private course: Course) {
+  constructor(private openingSize: number, private wings: readonly (readonly Species[])[], private course: Course, private flock: Flock) {
     this.total = wings.reduce((sum, wing) => sum + wing.length, 0)
     this.waveCount = 1 + wings.length
   }
@@ -458,16 +493,21 @@ export class Reinforcements {
   arrive(time: number, active: number) {
     const early = active === 0 || (active <= 2 && this.member === 0)
     if (this.exhausted || active >= 16 || (time < this.next && !early)) return
-    const direction = this.wing % 2 ? -1 : 1
     const species = this.wings[this.wing][this.member]
-    // Wasps and hornets lap the whole landmark; moths sweep back and forth along its near face, one half each.
-    const laps = species === 'wasp' || species === 'hornet'
-    const path = species === 'wasp' ? 'dive' : species === 'hornet' ? 'twist' : 'glide'
-    const run = new StationRun(this.course, laps ? (direction > 0 ? 2.61 : 4.28) : direction * .45, direction, path)
-    const enemy = new Raider(species, this.openingSize + this.launched++, run.start(), this.member % 2 ? -1 : 1, roams(species) ? undefined : run)
-    // Streak in past whichever end of the landmark is nearer, rising away from it, so nothing arrives through the hull.
-    const spread = (this.member % 3 - 1) * .19
-    enemy.beamIn(time, new Vector3(.2 + spread * .5, .3 + spread, -direction).normalize().applyQuaternion(haulerTurn))
+    // Each wave shares one entry path and arrives a beat apart, so it flies in as a line. Waves alternate paths,
+    // every other wave corkscrews along its path, and hornets always do.
+    const track = this.course.entries[this.wing % this.course.entries.length]
+    const index = this.openingSize + this.launched++
+    const side = this.member % 2 ? -1 : 1
+    let enemy: Raider
+    if (flies(species)) {
+      const slot = this.flock.reserve()
+      const routine = new Routine(this.course, slot, species, track, species === 'hornet' || this.wing % 2 === 1)
+      enemy = new Raider(species, index, routine.start(), side, routine)
+      this.flock.seat(slot, enemy)
+    } else enemy = new Raider(species, index, track.at(0, new Vector3()), side)
+    // It streaks in from far off along the direction its path sets out in, so the streak runs straight into the line.
+    enemy.beamIn(time, track.heading(new Vector3()).negate())
     this.member++
     if (this.member === this.wings[this.wing].length) {
       this.member = 0

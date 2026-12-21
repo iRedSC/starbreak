@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { glow, Hull } from './models'
 import { Drift } from './drift'
-import { freighter } from './freighter'
+import { freighter, type Freighter } from './freighter'
 import type { Level } from './levels'
 
 const { Vector3, Matrix4, Quaternion, MathUtils } = THREE
@@ -377,10 +377,11 @@ const parked: { offset: [number, number, number], heading: number, size: number 
 ]
 
 /** The landmark you fight around, solid, plus freighters parked out by the station. */
-function buildShips(level: Level, world: THREE.Group, sky: THREE.Group, obstacles: Obstacles) {
+function buildShips(level: Level, world: THREE.Group, sky: THREE.Group, obstacles: Obstacles, landmark: { colliders: Freighter['colliders'] }) {
   const { model, colliders } = level.landmark()
   model.applyMatrix4(hauler)
   world.add(model)
+  landmark.colliders = colliders
   for (const { center, size } of colliders) obstacles.box(hauler.clone().multiply(new Matrix4().makeTranslation(...center)), ...size)
   const station = new Vector3().setFromMatrixPosition(stationFrame)
   for (const { offset, heading, size } of parked) {
@@ -418,7 +419,8 @@ export function buildLevel(scene: THREE.Scene, level: Level) {
   sky.add(far)
   const turn = buildStation(far, random)
   const traffic = buildTraffic(far, random)
-  buildShips(level, world, far, obstacles)
+  const landmark: { colliders: Freighter['colliders'] } = { colliders: [] }
+  buildShips(level, world, far, obstacles, landmark)
   const belt = new Hull()
   const stone = (center: THREE.Vector3, radius: number) => {
     const rock = new THREE.IcosahedronGeometry(radius, radius > 8 ? 1 : 0)
@@ -462,5 +464,5 @@ export function buildLevel(scene: THREE.Scene, level: Level) {
       })
     }
   }
-  return { sky, obstacles, scenery, dispose }
+  return { sky, obstacles, scenery, dispose, colliders: landmark.colliders }
 }
