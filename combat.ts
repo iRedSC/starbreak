@@ -121,7 +121,7 @@ export class Combat {
   private captives = new Captives(this.group)
   private tractor = new Tractor(this.group, this.captives)
   private snares = new Snares(this.group)
-  private lunges = new Lunges()
+  private lunges = new Lunges(this.group)
   private repairMeter = 0
   private lance = lance.clone()
   private scorch = glow(this.group, 0x9ff6ff, 15, [0, 0, 0])
