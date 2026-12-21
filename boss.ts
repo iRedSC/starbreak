@@ -15,10 +15,10 @@ type Phase = 0 | 1 | 2
 const phaseAt = (vigor: number): Phase => vigor > .66 ? 0 : vigor > .33 ? 1 : 2
 
 /** How many beats between seeker volleys, by phase. */
-const podEvery = [16, 16, 12] as const
+const podEvery = [16, 12, 8] as const
 /** Pods in a volley: this many at full health, growing steadily to this many as she nears death. One leaves every half beat, so bigger volleys also last longer. */
 const podsAtFull = 5
-const podsAtLast = 14
+const podsAtLast = 16
 /** How many beats her eyes burn before a volley's first pod leaves. */
 const podTell = 3
 /**
@@ -32,11 +32,12 @@ const facetArc = Math.PI * 4 / 3
 /** In her model's units: roughly the middle of her head, and how far each eye bulges. */
 const head: Point = [0, queenEyes[0][1], queenEyes[0][2] - 1.4]
 const eyeBulge = 1.25
-/** How many drones fire in a sweep, by phase. Odd, so the middle shot is the one aimed at you. A sweep starts every `sweepEvery` beats. */
-const sweepSize = [9, 13, 17] as const
+/** How many drones fire in a sweep, by phase. Odd, so the middle shot is the one aimed at you. */
+const sweepSize = [9, 15, 21] as const
 /** How fast the drones' shots fly, to judge where you will be when a sweep lands. */
 const boltSpeed = 205
-const sweepEvery = 8
+/** How many beats between sweeps, by phase. */
+const sweepEvery = [8, 6, 4] as const
 /** How far either side of you a sweep reaches. Its shots land in a row across this, one after another. */
 const sweepSpan = 150
 /** How long before a shot or a pod its source lights up, in seconds. */
@@ -117,7 +118,7 @@ export class Boss {
     const whole = Math.floor(beat)
     if (whole !== this.lastBeat && !queen.arriving && pilot.lives > 0) {
       this.lastBeat = whole
-      if (whole % sweepEvery === 0) this.sweep(time, enemies, pilot)
+      if (whole % sweepEvery[phase] === 0) this.sweep(time, enemies, pilot)
       if (whole % podEvery[phase] === podEvery[phase] / 2) {
         // The warning: her eyes flare and she growls for three beats. Then pods leave on the half-beat, alternating eyes.
         sound.play('coil')
