@@ -26,6 +26,13 @@ h1 { transform: skew(-10deg); font-size: clamp(17px, 1.75vw, 30px); margin-block
 #points { display: block; margin-top: 2px; font-size: clamp(21px,2.1vw,36px); letter-spacing: .085em; }
 #chain { color: var(--amber); letter-spacing: .13em; font-size: 17px; }
 nav { display: flex; gap: 9px; pointer-events: auto; }
+/* In flight the screen is kept clear: the sector and level name show only on the start screen and the
+   arrival card, and the buttons only where there is no keyboard for them (P pauses, M mutes, and the
+   level picker is in the pause dialog). */
+body:not([data-mode="ready"]) .location > .tag, body:not([data-mode="ready"]) h1 { display: none; }
+@media (pointer: fine) {
+  body:is([data-mode="flying"], [data-mode="cleared"], [data-mode="jumping"]) nav { display: none; }
+}
 button { color: inherit; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 17px; height: 40px; font: 700 13px 'Chakra Petch', sans-serif; letter-spacing: .09em; text-transform: uppercase; background: #091328a3; border: 1px solid #a7dbff57; border-radius: 4px; cursor: pointer; transition: background .15s, border-color .15s; }
 button:hover, button:focus-visible { border-color: var(--ice); background: #16455fbf; outline: none; }
 button:active { transform: scale(.95); }
@@ -51,14 +58,16 @@ button svg, .reading svg { width: 21px; height: 21px; stroke: currentColor; stro
 .ship { justify-self: center; width: 100%; max-width: 30px; height: auto; fill: #bddefb32; transform: skew(-9deg); }
 .ship.on { fill: var(--accent); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent), transparent 45%)); }
 /* Lives that belong to an upgrade take its color: amber rapid fire, lime spread, pink big bullets.
-   When both rescued ships match, the second pair takes the doubled weapon's color (cyan for the laser). */
+   When both rescued ships match, the second pair is a brighter shade with a solid white outline.
+   None of these may be cyan, which is what a plain life looks like. */
 .ship[data-tone="A"] { --tone: #ffa733; }
 .ship[data-tone="B"] { --tone: #b8ff5a; }
 .ship[data-tone="C"] { --tone: #ff6fb1; }
-.ship[data-tone="AA"] { --tone: #5fefff; }
-.ship[data-tone="BB"] { --tone: #f1ffc9; }
-.ship[data-tone="CC"] { --tone: #ffd0e4; }
+.ship[data-tone="AA"] { --tone: #ffe45c; }
+.ship[data-tone="BB"] { --tone: #e6ff8f; }
+.ship[data-tone="CC"] { --tone: #ffb3d6; }
 .ship[data-tone]:not([data-tone=""]) { --accent: var(--tone); stroke: color-mix(in srgb, var(--tone), transparent 45%); stroke-width: 1.5; }
+.ship:is([data-tone="AA"], [data-tone="BB"], [data-tone="CC"]) { stroke: #fff; stroke-width: 2.2; }
 /* Lives a captor is carrying: a hollow violet outline, since they are gone until you win them back. */
 .ship.taken { fill: none; stroke: #b56bff; stroke-width: 1.5; stroke-dasharray: 3 2.5; opacity: .8; }
 .wave { display: grid; gap: 6px; margin-top: 12px; width: clamp(120px, 14vw, 220px); color: #d8e6ff; font-size: 12px; letter-spacing: .13em; }
