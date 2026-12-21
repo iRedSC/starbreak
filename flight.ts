@@ -256,7 +256,7 @@ export class Flight {
     this.live({ type: 'hit' })
   }
 
-  /** A tractor beam carries off your top two lives. Drilling and the post-hit shield both break its grip. */
+  /** A tractor beam carries off your top life, and the upgrade riding on it. Drilling and the post-hit shield both break its grip. */
   steal() {
     if (this.immune > 0 || this.drilling || !this.lives) return false
     this.hurt = 1
@@ -266,7 +266,7 @@ export class Flight {
     return true
   }
 
-  /** The stolen ship comes home: its two lives return as an upgrade's lives. */
+  /** The stolen ship comes home: its life returns, you are healed fully, and its upgrade stacks on any you hold. */
   rescue(kind: Kind) {
     if (!this.lives) return false
     this.live({ type: 'rescue', kind })
