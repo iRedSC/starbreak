@@ -29,6 +29,10 @@ nav { display: flex; gap: 9px; pointer-events: auto; }
 button { color: inherit; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 17px; height: 40px; font: 700 13px 'Chakra Petch', sans-serif; letter-spacing: .09em; text-transform: uppercase; background: #091328a3; border: 1px solid #a7dbff57; border-radius: 4px; cursor: pointer; transition: background .15s, border-color .15s; }
 button:hover, button:focus-visible { border-color: var(--ice); background: #16455fbf; outline: none; }
 button:active { transform: scale(.95); }
+/* Level picker, for testing: one button per level, the current one lit. */
+#levels { display: flex; gap: 4px; margin-right: 8px; }
+#levels button { padding: 0; width: 40px; font-family: 'Orbitron', sans-serif; }
+#levels button[aria-current="true"] { background: var(--ice); color: #051125; border-color: var(--ice); }
 button svg, .reading svg { width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.7; fill: none; }
 #audio, #pause { width: 40px; padding: 0; }
 #cross, .muted #waves { display: none; }

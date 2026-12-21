@@ -87,7 +87,30 @@ function enter(index: number, score: number, life?: LifeState) {
   element('sector').textContent = level.sector
   element('place').textContent = level.name
   element('tally').hidden = true
+  markLevel()
   resize()
+}
+
+const levelButtons = levels.map((level, index) => {
+  const button = element('levels').appendChild(document.createElement('button'))
+  button.textContent = String(index + 1)
+  button.title = `${level.name} (${index + 1})`
+  button.setAttribute('aria-label', `Level ${index + 1}: ${level.name}`)
+  button.onclick = () => pick(index)
+  return button
+})
+
+/** Lights the current level's button and keeps the address pointing at it, so a reload stays on the level under test. */
+function markLevel() {
+  levelButtons.forEach((button, index) => button.setAttribute('aria-current', String(index === stage)))
+  history.replaceState(null, '', stage ? `?level=${stage + 1}` : location.pathname)
+}
+markLevel()
+
+/** Testing shortcut: start any level fresh, from any screen. */
+function pick(index: number) {
+  enter(index, 0)
+  engage()
 }
 
 /** Retry the level you are on with fresh lives and the score you arrived with; after the last level, start over. */
@@ -194,6 +217,9 @@ window.addEventListener('keydown', event => {
   }
   if (event.repeat) return
   if (key === 'KeyM') return toggleMute()
+  // Number keys pick a level from any screen except mid-flight, where they sit too close to the flight keys.
+  const picked = /^Digit[1-9]$/.test(key) ? Number(key.slice(5)) - 1 : -1
+  if (picked >= 0 && picked < levels.length && mode !== 'flying' && mode !== 'cleared' && mode !== 'jumping') return pick(picked)
   if (mode === 'lost' || mode === 'won' || mode === 'jumping') return
   if (mode === 'cleared') {
     // Any key skips straight to the payout.
