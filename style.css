@@ -19,7 +19,12 @@ h1 { transform: skew(-10deg); font-size: clamp(17px, 1.75vw, 30px); margin-block
 .objective { display: flex; align-items: center; color: #d8e6ff; letter-spacing: .13em; font-size: 12px; gap: 7px; }
 .objective svg { width: 21px; fill: #ff6267; filter: drop-shadow(0 0 5px #ff3749a1); }
 #count { font-size: 15px; color: white; }
-.score { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; }
+.score { text-align: left; }
+.score .label { justify-content: flex-start; }
+.score .label:before { display: none; }
+/* Top centre: how many bugs are left, and the wave bar, which becomes the boss's health on a boss level. */
+.threat { position: absolute; left: 50%; transform: translateX(-50%); display: grid; justify-items: center; text-align: center; }
+.threat .wave { width: clamp(200px, 24vw, 400px); margin-top: 8px; }
 .label { justify-content: center; font-size: 12px; color: #b5d3e9; }
 .label:before, .label:after { content: ''; width: 41px; height: 1px; background: linear-gradient(90deg,transparent,#9beaffb0); }
 .label:after { transform: rotate(180deg); }
@@ -135,7 +140,7 @@ kbd { color: var(--ice); font: 600 14px 'Chakra Petch'; text-transform: none; }
   header { top: 18px; }
   nav { gap: 4px; }
   #controls, #audio, #pause { width: 33px; height: 33px; padding: 5px; }
-  .score { left: auto; right: 0; top: 46px; transform: none; text-align: right; }
+  .threat .wave { width: 150px; }
   .score .label { display: none; }
   #points { font-size: 17px; }
   #launch { bottom: 14vh; }
