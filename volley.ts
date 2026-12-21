@@ -99,6 +99,17 @@ export class Barrage {
     }
   }
 
+  /** Fires one bolt from `enemy` at a point, with no wind-up: for attacks conducted from outside, like a boss's sweeps. */
+  shoot(enemy: Raider, target: THREE.Vector3, obstacles: Obstacles) {
+    const aim = target.clone().sub(enemy.position)
+    const remaining = obstacles.distance(enemy.position, aim.normalize(), aim.length() + 900)
+    const mesh = plasma.clone()
+    mesh.position.copy(enemy.position)
+    mesh.lookAt(target)
+    this.group.add(mesh)
+    this.bolts.push({ mesh, velocity: aim.multiplyScalar(speed), remaining })
+  }
+
   /** Erase every bolt within `radius` of `center` and return where each one was. */
   clear(center: THREE.Vector3, radius: number) {
     const erased: THREE.Vector3[] = []
@@ -140,7 +151,8 @@ export class Barrage {
     let frontIncoming = this.advance(delta, pilot)
     const offset = new Vector3()
     const eligible = (enemy: Raider) => {
-      if (captorKind[enemy.species]) return false
+      // Captors use beams, and the boss conducts her own fire and her drones'.
+      if (captorKind[enemy.species] || enemy.species === 'queen' || enemy.species === 'midge') return false
       offset.subVectors(enemy.position, pilot.position)
       if (frontIncoming && offset.dot(pilot.forward) <= 0) return false
       const distance = offset.length()

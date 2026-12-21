@@ -102,6 +102,20 @@ function lifeShips(pilot: Flight) {
 }
 
 function waveProgress(battle: Combat) {
+  const meterElement = element('wave')
+  const vigor = battle.bossVigor
+  meterElement.classList.toggle('boss', vigor !== null)
+  if (vigor !== null) {
+    // On a boss level the bar is her health, draining as she is hurt.
+    const description = `Queen at ${Math.round(vigor * 100)} percent`
+    if (meterElement.getAttribute('aria-valuetext') === description) return
+    text('wave-label', 'Queen')
+    element('wave-fill').style.width = `${vigor * 100}%`
+    meterElement.setAttribute('aria-valuemax', '100')
+    meterElement.setAttribute('aria-valuenow', String(Math.round(vigor * 100)))
+    meterElement.setAttribute('aria-valuetext', description)
+    return
+  }
   const { waveNumber, waveCount, defeated, totalEnemies } = battle
   const wave = String(waveNumber).padStart(2, '0')
   const total = String(waveCount).padStart(2, '0')

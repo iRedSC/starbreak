@@ -65,6 +65,9 @@ button svg, .reading svg { width: 21px; height: 21px; stroke: currentColor; stro
 .wave-track { height: 7px; transform: skew(-25deg); background: #bddefb32; mask-image: repeating-linear-gradient(90deg,#000 0 calc(12.5% - 2px),transparent calc(12.5% - 2px) 12.5%); }
 .wave-track i { display: block; width: 0; height: 100%; background: linear-gradient(to top, var(--ice) 70%, #d9fbff); transition: width 140ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .wave-track i { transition: none; } }
+/* On a boss level the bar is her health: red, and draining. */
+.wave.boss { color: #ffc7cd; }
+.wave.boss .wave-track i { background: linear-gradient(to top, #ff3b4f 70%, #ffd0d5); }
 .cells { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 4px 0; height: 13px; }
 .cells i { background: #bddefb32; transform: skew(-25deg); transition: background 120ms; }
 .cells i.on { background: linear-gradient(to top, var(--accent) 70%, color-mix(in srgb, var(--accent), white 38%)); }

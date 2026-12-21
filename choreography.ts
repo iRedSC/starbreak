@@ -16,8 +16,11 @@ export type Choreography = {
   entries: Point[][]
   /** How many formation slots there are. Must cover every route-flying bug that can be alive at once. */
   slots: number
-  /** Where formation slot `slot` is at `time`. The whole formation moves together through this. */
-  formation: (slot: number, time: number, out: Vector3) => Vector3
+  /**
+   * Where formation slot `slot` is at `time`. The whole formation moves together through this.
+   * `beat` counts the level music's beats, with a fraction, so a formation can move in time with it.
+   */
+  formation: (slot: number, time: number, out: Vector3, beat: number) => Vector3
 }
 
 const samples = 400
@@ -91,6 +94,8 @@ export class Track {
 export class Course {
   readonly entries: Track[]
   readonly slots: number
+  /** How many beats into the level's music we are, set every frame by whoever knows. */
+  beat = 0
 
   constructor(private dance: Choreography, colliders: readonly Box[]) {
     this.entries = dance.entries.map(points => new Track(points, colliders))
@@ -99,6 +104,6 @@ export class Course {
 
   /** Where formation slot `slot` is at `time`, in world space. */
   slot(slot: number, time: number, out: Vector3) {
-    return this.dance.formation(slot, time, out).applyMatrix4(hauler)
+    return this.dance.formation(slot, time, out, this.beat).applyMatrix4(hauler)
   }
 }

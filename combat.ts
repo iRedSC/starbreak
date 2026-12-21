@@ -12,6 +12,9 @@ import { Pickups } from './pickups'
 import { Tractor } from './tractor'
 import { Captives } from './captives'
 import { Lunges } from './lunge'
+import { Boss } from './boss'
+import { Rockets } from './rockets'
+import { hauler } from './orbit'
 import { Snares } from './snare'
 import type { Upgrade } from './upgrades'
 import type { Level } from './levels'
@@ -55,6 +58,8 @@ const guns: Record<Exclude<Upgrade, 'AA'>, Gun> = {
 /** Radians between neighbouring shots of a fan. */
 const fanStep = .1
 const rescues = { A: 'rescueA', B: 'rescueB', C: 'rescueC' } as const
+/** Hits a drill does to a boss, which it cannot kill outright. */
+const drillOnBoss = 4
 /**
  * The laser has to dwell. It lands its first hit only after this long on one bug, then each further
  * hit on that same bug comes sooner, down to a floor. Sweeping it across a swarm does nothing;
@@ -84,6 +89,19 @@ export class Combat {
   enemies: Raider[]
   private reinforcements: Reinforcements
   private flock: Flock
+  private course: Course
+  private rockets: Rockets
+  private boss: Boss | null = null
+  private bossFell = false
+  /** A solid boss can only be drilled once per pass; this is when she can be drilled again. */
+  private bossGuard = 0
+  /** After the boss falls, her swarm dies with her, one bug at a time. */
+  private purge: Raider[] = []
+  private purgeDelay = 0
+  /** How many beats into the level's music we are, with a fraction. Set every frame by the game loop. */
+  beat = 0
+  /** The boss's health from 1 to 0, or null on a level without one. */
+  get bossVigor() { return this.boss ? this.boss.vigor : this.bossFell ? 0 : null }
   readonly totalEnemies: number
   get defeated() { return this.totalEnemies - this.reinforcements.pending - this.enemies.length }
   get waveNumber() { return this.reinforcements.waveNumber }
@@ -126,10 +144,17 @@ export class Combat {
 
   /** `colliders` are the landmark's solid boxes, in its own space, as built for this level. */
   constructor(private scene: THREE.Scene, private pilot: Flight, private obstacles: Obstacles, private sound: Sound, level: Level, colliders: Freighter['colliders'], public score = 0) {
-    const course = new Course(level.dance, colliders)
+    this.rockets = new Rockets(this.group, this.effects, sound)
+    const course = this.course = new Course(level.dance, colliders)
     this.flock = new Flock(course)
-    this.enemies = createSwarm(course, this.flock)
-    this.reinforcements = new Reinforcements(this.enemies.length, level.wings, course, this.flock)
+    this.enemies = createSwarm(course, this.flock, level.opening)
+    if (level.boss) {
+      const queen = new Raider('queen', this.enemies.length, new Vector3(...level.boss.anchor).applyMatrix4(hauler), 1)
+      this.enemies.push(queen)
+      this.boss = new Boss(this.group, queen, level.boss.anchor, 60 / (level.tempo?.bpm ?? 120))
+    }
+    // A boss keeps calling drones until she falls.
+    this.reinforcements = new Reinforcements(this.enemies.length, level.wings, course, this.flock, level.crowd, level.boss !== undefined)
     this.totalEnemies = this.enemies.length + this.reinforcements.total
     this.scene.add(this.group)
     this.group.add(this.effects, this.pickups, this.lance)
@@ -144,6 +169,8 @@ export class Combat {
     this.tractor.dispose()
     this.snares.dispose()
     this.lunges.dispose()
+    this.boss?.dispose()
+    this.rockets.dispose()
     this.captives.dispose()
     for (const enemy of this.enemies) enemy.dispose()
     this.pilot.dispose()
@@ -222,7 +249,7 @@ export class Combat {
         this.destroy(target, 'laser')
         return true
       }
-      this.effects.breakWing(target)
+      if (!target.tough) this.effects.breakWing(target)
     }
     this.sound.play('hit')
     this.effects.spray(at, 12 * damage, .65)
@@ -246,6 +273,8 @@ export class Combat {
     const path = new THREE.Ray(source, aim.sub(source).normalize())
     const open = this.obstacles.distance(source, path.direction, laserRange)
     const { target = null, reach } = this.firstHit(path, open)
+    // The beam bursts any seeker pod it crosses and carries on.
+    while (this.rockets.shootDown(path, reach, 2) !== null) this.hit = 1
     if (target !== this.laserTarget) {
       this.laserTarget = target
       this.laserCharge = 0
@@ -280,12 +309,19 @@ export class Combat {
     for (let index = this.shots.length - 1; index >= 0; index--) {
       const shot = this.shots[index]
       const { mesh, path, limit, gun } = shot
-      const { target, reach: distance } = this.firstHit(path, Math.min(gun.speed * delta, limit - shot.traveled), (gun.size - 1) * 2.5, shot.spent)
+      const struck = this.firstHit(path, Math.min(gun.speed * delta, limit - shot.traveled), (gun.size - 1) * 2.5, shot.spent)
+      // A seeker pod in the way is shot down, and stops the shot unless it pierces.
+      const pod = this.rockets.shootDown(path, struck.reach, gun.size)
+      const distance = pod ?? struck.reach
+      const target = pod === null ? struck.target : undefined
       shot.traveled += distance
       path.origin.addScaledVector(path.direction, distance)
       mesh.position.copy(path.origin)
       mesh.scale.z = Math.min(1, shot.traveled / 12)
-      if (!target && shot.traveled < limit) continue
+      if (pod !== null) {
+        this.hit = 1
+        if (gun.pierce) continue
+      } else if (!target && shot.traveled < limit) continue
       if (target) {
         shot.spent.add(target)
         // A piercing shot keeps flying through anything it kills, and stops in anything it does not.
@@ -296,7 +332,32 @@ export class Combat {
     }
   }
 
+  /** The boss dies: everything of hers dies with her. */
+  private fell(queen: Raider) {
+    this.hit = this.kill = 1
+    this.pauseFrame = Math.max(this.pauseFrame, .32)
+    this.pilot.impact(2.4)
+    this.sound.play('roar')
+    this.sound.play('slam')
+    this.score += 5000
+    const facing = this.pilot.camera.quaternion
+    this.effects.explode(queen, facing, true)
+    for (const reach of [140, 260, 420]) this.effects.burst(queen.position, facing, reach)
+    queen.dispose()
+    this.enemies.splice(this.enemies.indexOf(queen), 1)
+    this.boss?.dispose()
+    this.boss = null
+    this.bossFell = true
+    this.reinforcements.stop()
+    this.rockets.clear(queen.position, Infinity)
+    for (const bolt of this.barrage.clear(queen.position, Infinity)) this.effects.spray(bolt, 6, .6)
+    this.purge = [...this.enemies]
+    if (this.locked === queen) this.locked = null
+    if (this.drillTarget === queen) this.drillTarget = null
+  }
+
   private destroy(target: Raider, method: 'laser' | 'drill') {
+    if (target.tough) return this.fell(target)
     const drilled = method === 'drill'
     this.hit = this.kill = 1
     this.pauseFrame = Math.max(this.pauseFrame, drilled ? .095 : .042)
@@ -333,10 +394,32 @@ export class Combat {
       this.hit = 1
       if (enemy.strike()) this.destroy(enemy, 'drill')
       else {
-        this.effects.breakWing(enemy)
+        if (!enemy.tough) this.effects.breakWing(enemy)
         this.effects.spray(enemy.position, 14, .8)
       }
     }
+    this.rockets.clear(center, slamClear)
+  }
+
+  /**
+   * A boss is solid, and behaves like an orb. Flying into her bounces you off; drilling into her does
+   * heavy damage and ricochets you away at slam speed, still drilling, with a shock ring where you hit.
+   */
+  private collide(boss: Raider) {
+    const { pilot } = this
+    const away = this.contact.subVectors(pilot.position, boss.position)
+    const shell = boss.radius * .62 + 2.3
+    const range = away.length()
+    if (range >= shell) return
+    away.normalize()
+    pilot.position.copy(boss.position).addScaledVector(away, shell)
+    if (pilot.drilling && this.elapsed >= this.bossGuard) {
+      this.bossGuard = this.elapsed + .35
+      this.pauseFrame = Math.max(this.pauseFrame, .14)
+      pilot.ricochet(away.clone())
+      this.effects.burst(pilot.position, pilot.camera.quaternion, 80)
+      this.strike(boss, pilot.position.clone(), drillOnBoss)
+    } else pilot.glance(away.clone())
   }
 
   private checkDrill() {
@@ -375,7 +458,8 @@ export class Combat {
       const enemy = this.enemies[index]
       enemy.advance(this.elapsed, delta, this.pilot, this.obstacles)
       if (enemy.shedding(delta)) this.effects.spray(enemy.position, 3, .52)
-      if (this.pilot.drilling && enemy.position.distanceTo(this.pilot.position) < enemy.drillRadius && this.visible(enemy)) {
+      if (enemy.tough) this.collide(enemy)
+      else if (this.pilot.drilling && enemy.position.distanceTo(this.pilot.position) < enemy.drillRadius && this.visible(enemy)) {
         this.destroy(enemy, 'drill')
       } else if (enemy.diving && enemy.position.distanceTo(this.pilot.position) < enemy.drillRadius * .87) this.pilot.damage()
     }
@@ -384,7 +468,15 @@ export class Combat {
       this.finale += delta
       this.pilot.immune = Math.max(this.pilot.immune, 1)
     }
+    this.course.beat = this.beat
     this.flock.update(this.elapsed, this.pilot, this.obstacles, this.reinforcements.pressure)
+    this.boss?.update(this.elapsed, this.beat, this.enemies, this.pilot, this.obstacles, this.sound, this.barrage, this.rockets)
+    this.rockets.update(delta, this.pilot, this.obstacles)
+    if (this.purge.length && (this.purgeDelay -= delta) <= 0) {
+      this.purgeDelay = .09
+      const next = this.purge.pop()!
+      if (next.health) this.destroy(next, 'laser')
+    }
     this.barrage.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, this.reinforcements.pressure)
     this.tractor.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound)
     this.snares.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, enemy => this.tractor.busy(enemy))

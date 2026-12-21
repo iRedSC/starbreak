@@ -280,6 +280,36 @@ export class Flight {
 
   get webbed() { return this.snared > 0 }
 
+  /**
+   * Drilling into a boss bounces you off her the way a slam bounces you off an orb: you ricochet away
+   * at slam speed, still drilling, and the boost that drill cost comes back. `normal` points from her to you.
+   */
+  ricochet(normal: Vector3) {
+    this.velocity.normalize().reflect(normal)
+    // Never skim along her: always leave with some speed straight off the surface.
+    this.velocity.addScaledVector(normal, Math.max(0, .35 - this.velocity.dot(normal))).normalize()
+    this.drillDirection.copy(this.velocity)
+    this.ceiling = slamSpeed
+    this.spin = slamThrow
+    this.velocity.multiplyScalar(slamSpeed)
+    this.cells = ([1, 2, 3, 3] as const)[this.cells]
+    this.recharge = 0
+    this.rebound = 1
+    this.shake = .5
+    this.punch = 1.6
+    this.sound.play('slam')
+  }
+
+  /** Flying into a boss without drilling: a plain bounce that keeps your speed. */
+  glance(normal: Vector3) {
+    const inward = this.velocity.dot(normal)
+    if (inward >= 0) return
+    this.velocity.addScaledVector(normal, -2 * inward)
+    this.shake = Math.max(this.shake, .14)
+    this.rebound = Math.max(this.rebound, .4)
+    this.sound.play('rebound')
+  }
+
   /** Where the ship was when an upgrade just broke off it, handed over exactly once. */
   takeWreck() {
     const at = this.wreckAt

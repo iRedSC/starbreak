@@ -327,6 +327,9 @@ function animate(now: number) {
     battle.idle(idle)
     world.scenery.update(delta)
   } else if (mode === 'flying' || mode === 'cleared') {
+    // Formations that dance to the music need to know where in it we are. A level without a measured tempo counts two beats a second.
+    const { tempo } = levels[stage]
+    battle.beat = tempo ? Math.max(0, (sound.musicTime - tempo.first) * tempo.bpm / 60) : battle.time * 2
     const freeze = Math.min(delta, battle.pauseFrame)
     battle.pauseFrame -= freeze
     delta -= freeze

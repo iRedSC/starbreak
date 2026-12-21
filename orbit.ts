@@ -14,6 +14,9 @@ export const relayRadius = 7.5 * arenaScale
 export const relayNormal = new Vector3(0, 0, 1).transformDirection(arenaFrame)
 /** Level 1 approach: the station looks the same size as before, but is six times bigger and six times farther. */
 const stationScale = arenaScale * 6
+/** On a level at the station's mouth: how far behind the landmark its port sits, and how far along the hub's axis the port is, in the station's own units. */
+const mouthRange = 2200
+const portDepth = 79
 const planetRange = 34000
 /** Everything out by the station is pushed this many times farther and made this many times bigger, which looks identical but keeps it behind anything you can reach. */
 const farPush = 2
@@ -412,10 +415,18 @@ export function buildLevel(scene: THREE.Scene, level: Level) {
   const far = new THREE.Group()
   const station = new Vector3().setFromMatrixPosition(stationFrame)
   far.matrixAutoUpdate = false
-  far.matrix.makeScale(farPush, farPush, farPush)
-    .multiply(new Matrix4().makeTranslation(station))
-    .multiply(new Matrix4().makeScale(level.loom, level.loom, level.loom))
-    .multiply(new Matrix4().makeTranslation(station.clone().negate()))
+  if (level.mouth) {
+    // Turn the station so the glowing port on the end of its hub faces you, and set that port a fixed way behind the landmark.
+    const size = stationScale * level.loom
+    const facing = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), stationBearing.clone().negate())
+    const center = arena.clone().addScaledVector(stationBearing, mouthRange + portDepth * size)
+    far.matrix.compose(center, facing, new Vector3(size, size, size)).multiply(stationFrame.clone().invert())
+  } else {
+    far.matrix.makeScale(farPush, farPush, farPush)
+      .multiply(new Matrix4().makeTranslation(station))
+      .multiply(new Matrix4().makeScale(level.loom, level.loom, level.loom))
+      .multiply(new Matrix4().makeTranslation(station.clone().negate()))
+  }
   sky.add(far)
   const turn = buildStation(far, random)
   const traffic = buildTraffic(far, random)

@@ -7,6 +7,8 @@ export type SoundEvent =
   | 'rebound'
   | 'slam'
   | 'lock'
+  | 'pod'
+  | 'roar'
   | 'snare'
   | 'snared'
   | 'coil'
@@ -161,6 +163,11 @@ export class Sound {
     this.syncMusic();
   }
 
+  /** Seconds into the current song, or 0 before sound is unlocked. Formations that dance to the music read this. */
+  get musicTime(): number {
+    return this.graph?.music.currentTime ?? 0;
+  }
+
   music(playing: boolean): void {
     this.musicWanted = playing;
     this.syncMusic();
@@ -274,6 +281,16 @@ export class Sound {
       case 'lunge':
         grit(graph, { from: 2400, to: 260, start: now, length: 0.55, peak: 0.2 }, 'lowpass', 0.8);
         thump(graph, { from: 170, to: 48, start: now, length: 0.5, peak: 0.24 });
+        break;
+      case 'pod':
+        thump(graph, { from: 210, to: 70, start: now, length: 0.34, peak: 0.2 * roll });
+        grit(graph, { from: 600, to: 2400, start: now, length: 0.42, peak: 0.1 }, 'bandpass', 1.2);
+        break;
+      case 'roar':
+        thump(graph, { from: 38, to: 96, start: now, length: 1.6, peak: 0.34 });
+        thump(graph, { from: 57, to: 30, start: now + 0.2, length: 1.6, peak: 0.26 });
+        grit(graph, { from: 140, to: 1700, start: now, length: 1.8, peak: 0.16 }, 'bandpass', 1.6);
+        grit(graph, { from: 2200, to: 180, start: now + 0.9, length: 1.1, peak: 0.12 }, 'lowpass', 0.8);
         break;
       case 'lock':
         for (const beat of [0, 0.2, 0.4]) {

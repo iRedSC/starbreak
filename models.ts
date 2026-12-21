@@ -752,6 +752,150 @@ function dragonfly() {
   return insect
 }
 
+/** Where the queen's seeker pods launch from: the centre of each compound eye, in its own model space. */
+export const queenEyes: [Point, Point] = [[-1.48, .48, 3.96], [1.48, .48, 3.96]]
+
+function queen() {
+  const oil = 0x23372e, jade = 0x568441, brass = 0xb4ad58, vein = 0x384e40
+  const body = new Hull()
+  body.geometry(shellShape, ink, shellAt(2.65, 2.45, 2.85, [0, .12, -.32]))
+  body.geometry(shellShape, oil, shellAt(2.5, 2.28, 2.54, [0, .58, -.48]))
+  body.geometry(shellShape, oil, shellAt(2.17, 1.86, 1.52, [0, .16, 1.88]))
+  body.geometry(shellShape, ink, shellAt(1.12, 1.16, .94, [0, -.81, 2.54]))
+  for (const [index, width] of [2.59, 2.86, 2.91, 2.69, 2.25, 1.63, .94].entries()) {
+    const height = -.54 - index * .29, depth = -1.58 - index * .76
+    body.geometry(shellShape, index % 2 ? oil : 0x496638, shellAt(width, width * .85, 1.02, [0, height, depth]))
+    body.geometry(shellShape, ink, shellAt(width * .99, width * .84, .76, [0, height - .14, depth - .36]))
+    for (const side of [-1, 1]) {
+      for (const angle of [-.94, -.48, 0, .48]) {
+        const sac: Point = [side * width * .92 * Math.cos(angle), height + width * .78 * Math.sin(angle) - .15, depth - .39]
+        body.geometry(shellShape, index % 2 ? 0xb4d453 : 0x85aa39, shellAt(.27, .31, .31, sac), true)
+      }
+    }
+  }
+  spine(body, 0x704653, [0, -.81, 2.86], [0, -1.47, 3.49], .67, .39)
+  body.cylinder(ink, [0, -1.47, 3.53], .63, .45, false, 10, .42)
+  body.cylinder(0xb239ff, [0, -1.47, 3.77], .5, .09, true, 10)
+  body.cylinder(0x371546, [0, -1.47, 3.82], .37, .11, false, 10)
+  body.cylinder(0xffdfff, [0, -1.47, 3.9], .21, .09, true, 10)
+  const [offset, level, front] = queenEyes[1]
+  for (const side of [-1, 1]) {
+    body.frame.makeScale(side, 1, 1)
+    body.geometry(shellShape, jade, shellAt(1.18, 1.03, 2.06, [1.06, 1.69, -.11]))
+    body.geometry(shellShape, ink, shellAt(1.56, 1.82, 1.39, [offset, level, 2.02]))
+    body.geometry(shellShape, 0x74112d, shellAt(1.46, 1.71, 1.32, [offset, level, 2.42]))
+    for (let row = -4; row <= 4; row++) {
+      for (let column = -3; column <= 3; column++) {
+        const across = (column + Math.abs(row % 2) / 2) * .42, rise = row * .364
+        const radius = (across / 1.48) ** 2 + (rise / 1.72) ** 2
+        if (radius > .78) continue
+        const port = (!row && !column) || (Math.abs(row) === 2 && Math.abs(column) === 1)
+        const center = new Vector3(offset + across, level + rise, front - .15 - .86 * radius)
+        const normal = new Vector3(.79 * across, .58 * rise, 1).normalize()
+        const rotation = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), normal)
+        const facet = (color: number, size: number, depth: number, advance: number, luminous: boolean) => {
+          const shape = new THREE.CylinderGeometry(size, size * 1.07, depth, 6).rotateX(Math.PI / 2).toNonIndexed()
+          body.geometry(shape, color, new Matrix4().makeRotationFromQuaternion(rotation).setPosition(center.clone().addScaledVector(normal, advance)), luminous)
+        }
+        if (port) {
+          const rim = new THREE.RingGeometry(.177, .238, 6, 1, Math.PI / 2).toNonIndexed()
+          body.geometry(rim, 0xff2543, new Matrix4().makeRotationFromQuaternion(rotation).setPosition(center.clone().addScaledVector(normal, .15)), true)
+          facet(0x100b1b, .236, .34, -.095, false)
+        } else {
+          const shade = [0xa30b32, 0xe71538, 0xbf1031, 0xff3745, 0xcc092b][(row * 7 + column + 35) % 5]
+          facet(shade, .223, .42, -.12, true)
+        }
+      }
+    }
+    for (let tuft = 0; tuft < 6; tuft++) {
+      const root: Point = [.22 + tuft * .32, 2.39 - tuft * .085, 1.03 - tuft * .26]
+      const bend: Point = [root[0] * 1.59, 3.63 - tuft * .19, root[2] - .66]
+      spine(body, oil, root, bend, .23, .115)
+      spine(body, brass, bend, [bend[0] * 1.32, bend[1] + 1.29 - tuft * .13, bend[2] - 1.15], .13, .005)
+    }
+    spine(body, oil, [.29, 1.71, 2.19], [.83, 3.39, 2.61], .16, .089)
+    spine(body, bone, [.83, 3.39, 2.61], [2.7, 4.22, 2.99], .094, .006)
+    spine(body, 0x75434b, [.67, -1.04, 2.96], [1.05, -2.13, 3.31], .29, .16)
+    spine(body, bone, [1.05, -2.13, 3.31], [.38, -2.65, 3.89], .19, .006)
+    const legs: [Point, Point, Point][] = [
+      [[3.69, 1.13, 1.55], [4.31, -1.84, 2.72], [3.21, -3.24, 3.34]],
+      [[4.41, -.83, -.36], [3.84, -3.57, .76], [2.67, -4.48, 1.72]],
+      [[3.87, -1.66, -2.74], [3.08, -4.04, -2.32], [1.84, -4.69, -1.39]],
+    ]
+    for (const [index, [knee, ankle, hook]] of legs.entries()) {
+      spine(body, oil, [1.47, -.66, 1.41 - index * 1.3], knee, .56, .32)
+      body.geometry(shellShape, jade, shellAt(.44, .48, .44, knee))
+      spine(body, 0x504048, knee, ankle, .36, .17)
+      spine(body, ink, ankle, hook, .21, .105)
+      spine(body, bone, hook, [hook[0] - .56, hook[1] + .21, hook[2] + .37], .13, .004)
+      for (let tooth = 0; tooth < 7; tooth++) {
+        const barb = new Vector3(...knee).lerp(new Vector3(...ankle), tooth * .14)
+        spine(body, tooth % 2 ? brass : bone, barb.toArray(), [barb.x + .83 - tooth * .06, barb.y + .42 - tooth * .14, barb.z + .3], .135, .004)
+      }
+    }
+    body.face(vein, [[1, .85, -1], [4.2, .62, -2.32], [6.8, -.81, -3.21], [5.93, -1.69, -3], [3.14, -1.17, -2]], .12)
+    for (const tip of [[6.8, -.81, -3.21], [5.93, -1.69, -3], [3.14, -1.17, -2]] as Point[]) {
+      spine(body, 0x83a185, [1, .85, -1], tip, .135, .035)
+    }
+  }
+  const insect = body.build()
+  const wing = new Hull()
+  const ribs = [[0, .24, -.25], [1.83, 1.81, -.59], [3.62, 2.52, -.61], [5.14, 2.89, -.37], [6.52, 2.73, .08], [7.39, 2.23, .69], [7.77, 1.65, 1.37]]
+  const nodes = ribs.map(([span, top, bottom]) => [1, .76, .43, .2, 0].map((fraction, row): Point =>
+    [span + (row % 2 ? .23 : 0), bottom + fraction * (top - bottom), Math.sin(fraction * Math.PI) * .21 - span * .04]))
+  for (const [index, rib] of nodes.entries()) {
+    for (const [row, node] of rib.entries()) {
+      if (row) spine(wing, vein, rib[row - 1], node, .049, .034)
+      if (!index) continue
+      const previous = nodes[index - 1]
+      spine(wing, row ? vein : oil, previous[row], node, row ? .066 : .14, row ? .047 : .11)
+      if (!row || (row === 4 && (index === 3 || index === 5)) || (row === 2 && index === 5)) continue
+      wing.face([0, 0xdde8ae, 0x9cbca1, 0x779d8b, 0x587b71][row], [previous[row - 1], rib[row - 1], node, previous[row]], .044)
+    }
+  }
+  paired(insect, wing, 'fin', [1.59, 1.29, .12])
+  glow(insect, 0xbb35ff, 3.6, [0, -1.47, 4], .7)
+  return insect
+}
+
+function midge() {
+  const body = new Hull()
+  const segment = new THREE.IcosahedronGeometry(1, 0)
+  body.geometry(shellShape, 0x23372e, shellAt(1.57, 1.45, 1.65, [0, .18, .14]))
+  body.geometry(segment, 0x568441, shellAt(1.48, 1.24, 1.33, [0, -.52, -1]))
+  body.geometry(segment, ink, shellAt(1.17, .93, .92, [0, -.92, -1.64]))
+  body.geometry(segment, 0xff3957, shellAt(.56, .5, .56, [0, -1.21, -2.23]), true)
+  for (const side of [-1, 1]) {
+    body.frame.makeScale(side, 1, 1)
+    body.geometry(shellShape, 0xff1637, shellAt(.85, 1.01, .79, [.88, .34, 1.31]), true)
+    spine(body, ink, [.61, -.41, .52], [1.8, -1.04, .96], .24, .12)
+    spine(body, 0x897456, [1.8, -1.04, .96], [1.09, -1.99, 1.34], .14, .009)
+  }
+  const insect = body.build()
+  const wing = new Hull()
+  wing.face(0xbcd3a4, [[0, .18, 0], [2.6, 1.39, 0], [3.79, 1.19, 0], [4.1, .55, 0], [3.28, -.08, 0], [1.52, -.36, 0]], .08)
+  spine(wing, 0x404f3c, [0, 0, .04], [3.97, .66, .04], .125, .025)
+  paired(insect, wing, 'fin', [.9, .9, 0])
+  return insect
+}
+
+export const seeker = (() => {
+  const pod = new Hull()
+  pod.cylinder(0x602039, [0, 0, -.26], .61, 1.95, false, 6, .18)
+  pod.cylinder(0xff2543, [0, 0, .69], .68, .21, true, 6, .59)
+  pod.cylinder(ink, [0, 0, .91], .55, .29, false, 6, .71)
+  pod.cylinder(0xff1235, [0, 0, 1.24], .32, .43, true, 6, .51)
+  pod.cylinder(0xffead2, [0, 0, 1.5], .13, .16, true, 6, .27)
+  for (let vane = 0; vane < 3; vane++) {
+    pod.frame.makeRotationZ(vane * Math.PI * 2 / 3)
+    spine(pod, 0xc3494c, [0, .44, .38], [.26, .69, -.73], .17, .088)
+    spine(pod, 0xff7849, [.26, .69, -.73], [.4, .18, -1.91], .097, .006)
+  }
+  const body = pod.build()
+  glow(body, 0xff2b3d, 6, [0, 0, -1.4], .8)
+  return body
+})()
+
 export const swarm = {
   wasp: wasp(),
   moth: moth(),
@@ -762,6 +906,8 @@ export const swarm = {
   lantern: lantern(),
   hornet: hornet(),
   dragonfly: dragonfly(),
+  queen: queen(),
+  midge: midge(),
 }
 
 /** The ship a fly is carrying, and the one that flies back to you when the fly dies. */

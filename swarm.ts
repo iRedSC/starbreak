@@ -7,15 +7,15 @@ import type { Obstacles } from './orbit'
 import { drillSpeed, type Flight } from './flight'
 
 export type Species = keyof typeof swarm
-const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 4.3, lantern: 5, hornet: 3.6, dragonfly: 3.4 }
-const durability: Record<Species, Integrity> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5, hornet: 2, dragonfly: 2 }
+const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 4.3, lantern: 5, hornet: 3.6, dragonfly: 3.4, queen: 20, midge: 2.4 }
+/** Hits each bug takes. The queen is the boss. */
+const durability: Record<Species, number> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5, hornet: 2, dragonfly: 2, queen: 90, midge: 1 }
 /** Body radius in model units, before scaling. */
-const girth: Record<Species, number> = { wasp: 5.1, moth: 5.1, beetle: 4.2, fly: 4.6, weaver: 4.3, mantis: 4.2, lantern: 4.4, hornet: 5, dragonfly: 4.6 }
+const girth: Record<Species, number> = { wasp: 5.1, moth: 5.1, beetle: 4.2, fly: 4.6, weaver: 4.3, mantis: 4.2, lantern: 4.4, hornet: 5, dragonfly: 4.6, queen: 4.6, midge: 4.4 }
 /** Bugs that steal your ship with a tractor beam instead of shooting it, and the upgrade their rescued ship gives. */
 export const captorKind: Partial<Record<Species, Kind>> = { fly: 'A', weaver: 'B', lantern: 'C' }
 /** Where a captor's attack leaves its body, in model space. */
 const emitters: Partial<Record<Species, [number, number, number]>> = { fly: flyEmitter, weaver: weaverEmitter, lantern: lanternEmitter }
-type Integrity = 0 | 1 | 2 | 3 | 4 | 5
 /** Bugs that hold a distance from you instead of flying a route. `range` is that distance; speeds are in m/s. */
 const hover = {
   beetle: { range: 184, sway: 18, close: 95, retreat: 52, drift: 1, turn: 2.4, pace: 95 },
@@ -39,6 +39,8 @@ const flight = {
   wasp: { enter: 150, hold: 150, dive: 178 },
   hornet: { enter: 165, hold: 160, dive: 188 },
   moth: { enter: 118, hold: 120, dive: 128 },
+  // The queen's drones are quick, so they can keep up with formations that change shape on the beat.
+  midge: { enter: 175, hold: 235, dive: 185 },
 } as const
 type Flier = keyof typeof flight
 const flies = (species: Species): species is Flier => species in flight
@@ -209,7 +211,9 @@ export class Raider {
   private readonly velocityTarget = new Vector3()
   private readonly charge
   private readonly scale
-  private integrity: Integrity
+  private integrity: number
+  /** A point it must hold, set from outside (the boss is flown by its own controller). While set, it overrides all steering. */
+  station: Vector3 | null = null
   private readonly detour = new Detour()
   private readonly goal = new Vector3()
   /** How committed an attack that isn't a shot is, 0 to 1. Set from outside, for example by a tractor beam. */
@@ -234,7 +238,7 @@ export class Raider {
     this.integrity = durability[species]
     this.fins = this.body.children.filter(part => part.name === 'fin')
     this.jaws = this.body.children.filter(part => part.name === 'jaw')
-    this.charge = glow(this.body, 0xff7624, 12, [0, -.63, 3.94], 0)
+    this.charge = glow(this.body, 0xff7624, species === 'queen' ? 2.5 : 12, [0, -.63, 3.94], 0)
     this.scale = size[species] * (run ? 1.08 : 1)
     this.radius = this.scale * girth[species]
     this.position = this.body.position.copy(start)
@@ -277,6 +281,21 @@ export class Raider {
       }
       const twitch = Math.max(0, Math.sin(time * 5 + this.index)) ** 6
       for (const jaw of this.jaws) jaw.rotation.z = (.09 + twitch * .24 + charging * .6 + (this.diving ? .45 : 0)) * jaw.scale.x
+    } else if (this.species === 'queen') {
+      // Vast wings beating slowly; the body barely sways.
+      this.body.rotateZ(bank * .15 + Math.sin(time * .7) * .04)
+      const beat = Math.sin(time * 9)
+      for (const fin of this.fins) {
+        fin.rotation.z = (.1 + beat * .14) * fin.scale.x
+        fin.rotation.y = .45 * fin.scale.x
+      }
+    } else if (this.species === 'midge') {
+      this.body.rotateZ(bank * .5)
+      const beat = Math.sin(time * 64 + this.index)
+      for (const fin of this.fins) {
+        fin.rotation.z = (.1 + beat * .3) * fin.scale.x
+        fin.rotation.y = .45 * fin.scale.x
+      }
     } else if (this.species === 'dragonfly') {
       // Four wings shimmering flat out to the sides; the body barely rolls, even mid-dash.
       this.body.rotateZ(bank * .4)
@@ -332,7 +351,7 @@ export class Raider {
       for (const fin of this.fins) fin.rotation.z = charging * .23 * fin.scale.x
       for (const jaw of this.jaws) jaw.rotation.z = (.15 - charging * .71) * jaw.scale.x
     }
-    this.body.scale.setScalar(this.scale * (1 + this.flash * .12))
+    this.body.scale.setScalar(this.scale * (1 + this.flash * (this.tough ? .012 : .12)))
     if (this.transit) {
       const { trail, axis, landing } = this.transit
       const remaining = landing - time
@@ -362,10 +381,16 @@ export class Raider {
   get drillRadius() { return this.radius * .67 + 2.3 }
   get diving() { return this.run?.diving ?? false }
   get health() { return this.integrity }
+  /** Health left, from 1 (unhurt) to 0. */
+  get vigor() { return this.integrity / durability[this.species] }
+  /** A boss: it does not lose wings to hits, cannot be killed outright by a drill, and is solid to fly into. */
+  get tough() { return this.species === 'queen' }
+  /** Its formation slot number, for bugs that have one. */
+  get slot() { return this.run?.slot ?? -1 }
 
   strike() {
     this.flash = 1
-    this.integrity = ([0, 0, 1, 2, 3, 4] as const)[this.integrity]
+    this.integrity = Math.max(0, this.integrity - 1)
     this.shedDelay = 0
     return this.integrity === 0
   }
@@ -399,7 +424,11 @@ export class Raider {
     }
     // `goal` is where this bug is trying to get to; null means it is committed to a straight line.
     let goal: Vector3 | null, pace: number
-    if (this.run) {
+    if (this.station) {
+      velocity.copy(this.station).sub(position).multiplyScalar(2.2).clampLength(0, 70)
+      goal = null
+      pace = 0
+    } else if (this.run) {
       goal = this.run.steer(time, position, velocity, delta, this.goal)
       pace = this.run.pace
       this.near = goal !== null && goal.distanceToSquared(position) < 900
@@ -458,20 +487,23 @@ export class Raider {
   }
 }
 
-/** The bugs already on station when a level starts: a formation of six, and two beetles hovering off its ends. */
-export function createSwarm(course: Course, flock: Flock) {
-  const opening: Flier[] = ['wasp', 'wasp', 'moth', 'moth', 'wasp', 'wasp']
-  const enemies = opening.map((species, index) => {
+const usualOpening: readonly Species[] = ['wasp', 'wasp', 'moth', 'moth', 'wasp', 'wasp', 'beetle', 'beetle']
+
+/**
+ * The bugs already on station when a level starts. Route-flying ones begin in formation; the rest
+ * hover off its far end.
+ */
+export function createSwarm(course: Course, flock: Flock, opening = usualOpening) {
+  let spare = course.slots
+  return opening.map((species, index) => {
+    const side = index % 2 ? -1 : 1
+    if (!flies(species)) return new Raider(species, index, course.slot(--spare, 0, new Vector3()), side)
     const slot = flock.reserve()
     const routine = new Routine(course, slot, species, null, false)
-    const raider = new Raider(species, index, routine.start(), index % 2 ? -1 : 1, routine)
+    const raider = new Raider(species, index, routine.start(), side, routine)
     flock.seat(slot, raider)
     return raider
   })
-  for (const slot of [course.slots - 1, course.slots - 2]) {
-    enemies.push(new Raider('beetle', enemies.length, course.slot(slot, 0, new Vector3()), slot % 2 ? -1 : 1))
-  }
-  return enemies
 }
 
 export class Reinforcements {
@@ -481,18 +513,25 @@ export class Reinforcements {
   private member = 0
   private next = 3.6
   private launched = 0
-  constructor(private openingSize: number, private wings: readonly (readonly Species[])[], private course: Course, private flock: Flock) {
+  private stopped = false
+  /**
+   * `crowd` is the most bugs alive at once. `endless` waves start over when they run out, for a boss
+   * who keeps calling more until `stop` is called.
+   */
+  constructor(private openingSize: number, private wings: readonly (readonly Species[])[], private course: Course, private flock: Flock, private crowd = 16, private endless = false) {
     this.total = wings.reduce((sum, wing) => sum + wing.length, 0)
     this.waveCount = 1 + wings.length
   }
-  get pending() { return this.total - this.launched }
+  get pending() { return this.stopped ? 0 : Math.max(0, this.total - this.launched) }
   get waveNumber() { return 1 + this.wing + Number(this.member > 0) }
-  get exhausted() { return this.wing === this.wings.length }
+  get exhausted() { return this.stopped || this.wing === this.wings.length }
   get pressure() { return this.wing / this.wings.length }
+  /** No more arrivals, ever. */
+  stop() { this.stopped = true }
 
   arrive(time: number, active: number) {
     const early = active === 0 || (active <= 2 && this.member === 0)
-    if (this.exhausted || active >= 16 || (time < this.next && !early)) return
+    if (this.exhausted || active >= this.crowd || (time < this.next && !early)) return
     const species = this.wings[this.wing][this.member]
     // Each wave shares one entry path and arrives a beat apart, so it flies in as a line. Waves alternate paths,
     // every other wave corkscrews along its path, and hornets always do.
@@ -513,6 +552,7 @@ export class Reinforcements {
       this.member = 0
       this.wing++
       this.next = time + 4.8 - this.pressure * 1.4
+      if (this.endless && this.wing === this.wings.length) this.wing = 0
     } else this.next = time + .38
     return enemy
   }
