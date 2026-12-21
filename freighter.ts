@@ -11,7 +11,12 @@ export type Freighter = {
    * about the X axis through its own centre, for the walls of something round whose axis is X.
    */
   colliders: { center: Point, size: Point, spin?: number }[]
+  /** Solid balls in model space, for anything round: asteroids, domes, tanks. */
+  rocks?: { center: Point, radius: number }[]
 }
+
+/** Everything solid about a landmark, in its own space. */
+export type Solids = Pick<Freighter, 'colliders' | 'rocks'>
 
 export function freighter(): Freighter {
   const hull = new Hull()

@@ -3,6 +3,7 @@ import { hauler } from './orbit'
 
 export type Point = [number, number, number]
 type Box = { center: Point, size: Point, spin?: number }
+type Ball = { center: Point, radius: number }
 
 /**
  * One level's dance, hand-authored for its landmark. Everything is in the landmark's own space:
@@ -43,7 +44,7 @@ export class Track {
   private across = new Vector3()
   private over = new Vector3()
 
-  constructor(points: Point[], colliders: readonly Box[]) {
+  constructor(points: Point[], colliders: readonly Box[], rocks: readonly Ball[] = []) {
     this.curve = new CatmullRomCurve3(points.map(point => new Vector3(...point)), false, 'centripetal')
     this.curve.arcLengthDivisions = samples * 2
     this.length = this.curve.getLength()
@@ -61,6 +62,7 @@ export class Track {
           Math.max(0, Math.abs(along * cos - up * sin) - size[2] / 2),
         ))
       }
+      for (const { center, radius } of rocks) gap = Math.min(gap, Math.max(0, Math.hypot(probe.x - center[0], probe.y - center[1], probe.z - center[2]) - radius))
       // A bug's body is about 13 across; a spiral needs its radius on top of that.
       this.rooms[index] = Math.min(1, Math.max(0, (gap - 16) / (spiralRadius + 8)))
     }
@@ -113,8 +115,8 @@ export class Course {
   private middle = new Vector3()
   private toFocus = new Vector3()
 
-  constructor(private dance: Choreography, colliders: readonly Box[]) {
-    this.entries = dance.entries.map(points => new Track(points, colliders))
+  constructor(private dance: Choreography, colliders: readonly Box[], rocks: readonly Ball[] = []) {
+    this.entries = dance.entries.map(points => new Track(points, colliders, rocks))
     this.slots = dance.slots
   }
 

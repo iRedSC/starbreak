@@ -30,7 +30,7 @@ function launch(level: Level, obstacles: typeof world.obstacles, life?: LifeStat
   return new Flight(scene, obstacles, sound, life, start, level.range)
 }
 let pilot = launch(levels[stage], world.obstacles)
-let battle = new Combat(scene, pilot, world.obstacles, sound, levels[stage], world.colliders)
+let battle = new Combat(scene, pilot, world.obstacles, sound, levels[stage], world.solids)
 /** The score you arrived at this level with, which a retry gives back. */
 let entryScore = 0
 /** 'cleared' is the bonus tally over the live scene; 'jumping' is the flight out to the next level. */
@@ -92,7 +92,7 @@ function enter(index: number, score: number, life?: LifeState) {
   const level = levels[index]
   world = buildLevel(scene, level)
   pilot = launch(level, world.obstacles, life)
-  battle = new Combat(scene, pilot, world.obstacles, sound, level, world.colliders, score)
+  battle = new Combat(scene, pilot, world.obstacles, sound, level, world.solids, score)
   sound.track(level.music)
   element('sector').textContent = level.sector
   element('place').textContent = level.name

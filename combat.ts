@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { drillReach, Flight, Input } from './flight'
 import { captorKind, createSwarm, Flock, Raider, Reinforcements } from './swarm'
 import { Course } from './choreography'
-import type { Freighter } from './freighter'
+import type { Solids } from './freighter'
 import { Obstacles } from './orbit'
 import { Sound } from './sound'
 import { Barrage } from './volley'
@@ -142,10 +142,10 @@ export class Combat {
   kill = 0
   pauseFrame = 0
 
-  /** `colliders` are the landmark's solid boxes, in its own space, as built for this level. */
-  constructor(private scene: THREE.Scene, private pilot: Flight, private obstacles: Obstacles, private sound: Sound, level: Level, colliders: Freighter['colliders'], public score = 0) {
+  /** `solids` are the landmark's solid boxes and balls, in its own space, as built for this level. */
+  constructor(private scene: THREE.Scene, private pilot: Flight, private obstacles: Obstacles, private sound: Sound, level: Level, solids: Solids, public score = 0) {
     this.rockets = new Rockets(this.group, this.effects, sound)
-    const course = this.course = new Course(level.dance, colliders)
+    const course = this.course = new Course(level.dance, solids.colliders, solids.rocks)
     this.flock = new Flock(course)
     this.enemies = createSwarm(course, this.flock, level.opening)
     if (level.boss) {

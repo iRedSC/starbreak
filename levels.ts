@@ -34,7 +34,13 @@ export type Level = {
   /** The music's tempo and when its first beat falls, in seconds. With this, formations can move in time with it. */
   tempo?: { bpm: number, first: number }
   /** A boss fight: she hovers at `anchor`, in the landmark's space, and the waves repeat until she falls. */
-  boss?: { anchor: Point }
+  boss?: { kind: 'queen' | 'matriarch', anchor: Point }
+  /** Orbs to slam into, in the landmark's space. Left out, none. */
+  orbs?: readonly Point[]
+  /** How many times larger the planet hangs in the sky than it does from the freighter lane. Left out, 1. */
+  planet?: number
+  /** How many times thicker the loose rock around the fight is. Left out, 1; above 1 you are in the asteroid belt. */
+  rubble?: number
   /** Where you start and which way you face, in the landmark's space. Left out, the usual spot off to its side. */
   start?: { at: Point, facing: Point }
   /** How far from the landmark's centre you may stray before the ship is turned back. Left out, 780. */
@@ -246,7 +252,7 @@ export const levels: readonly Level[] = [
     haze: .0006,
     par: 300,
     // She waits deep inside, 500 behind the lip.
-    boss: { anchor: [-250, 0, 0] },
+    boss: { kind: 'queen', anchor: [-250, 0, 0] },
     crowd: 25,
     opening: ['midge', 'midge', 'midge', 'midge', 'midge', 'midge', 'midge', 'midge'],
     dance: {

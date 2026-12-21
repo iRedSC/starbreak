@@ -1035,7 +1035,19 @@ export const swarm = {
   dragonfly: dragonfly(),
   queen: queen(),
   midge: midge(),
+  // Zone 2, the asteroid belt: spider-like. These stand in until their own models land.
+  spitter: weaver(),
+  jumper: weaver(),
+  widow: weaver(),
+  tarantula: weaver(),
+  matriarch: queen(),
+  spiderling: midge(),
 }
+
+/** The matriarch's eight eyes, where her silk leaves her, and the egg sac she lays, in her model's space. Stand-ins for now. */
+export const matriarchEyes: Point[] = [[-1.48, .48, 3.96], [1.48, .48, 3.96]]
+export const matriarchSpinneret: Point = [0, -1, -4]
+export const eggSac = seeker.clone()
 
 /** The ship a fly is carrying, and the one that flies back to you when the fly dies. */
 export const captive = (() => {

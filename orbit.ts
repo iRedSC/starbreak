@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { glow, Hull } from './models'
 import { Drift } from './drift'
-import { freighter, type Freighter } from './freighter'
+import { freighter, type Solids } from './freighter'
 import type { Level } from './levels'
 
 const { Vector3, Matrix4, Quaternion, MathUtils } = THREE
@@ -380,11 +380,15 @@ const parked: { offset: [number, number, number], heading: number, size: number 
 ]
 
 /** The landmark you fight around, solid, plus freighters parked out by the station. */
-function buildShips(level: Level, world: THREE.Group, sky: THREE.Group | null, obstacles: Obstacles, landmark: { colliders: Freighter['colliders'] }) {
-  const { model, colliders } = level.landmark()
+function buildShips(level: Level, world: THREE.Group, sky: THREE.Group | null, obstacles: Obstacles, landmark: Solids) {
+  const { model, colliders, rocks = [] } = level.landmark()
   model.applyMatrix4(hauler)
   world.add(model)
   landmark.colliders = colliders
+  landmark.rocks = rocks
+  for (const { center, radius } of rocks) obstacles.rock(new Vector3(...center).applyMatrix4(hauler), radius)
+  // Orbs float where the level puts them, in the landmark's space.
+  for (const orb of level.orbs ?? []) obstacles.relays.push(new Vector3(...orb).applyMatrix4(hauler))
   for (const { center, size, spin } of colliders) {
     const frame = hauler.clone().multiply(new Matrix4().makeTranslation(...center))
     if (spin) frame.multiply(new Matrix4().makeRotationX(spin))
@@ -443,7 +447,7 @@ export function buildLevel(scene: THREE.Scene, level: Level) {
     turn = buildStation(far, random, true)
     traffic = buildTraffic(far, random)
   }
-  const landmark: { colliders: Freighter['colliders'] } = { colliders: [] }
+  const landmark: Solids = { colliders: [] }
   buildShips(level, world, level.dock ? null : far, obstacles, landmark)
   const belt = new Hull()
   // Loose rock keeps clear of the landmark, and of the station's hub on a level that has it.
@@ -496,5 +500,5 @@ export function buildLevel(scene: THREE.Scene, level: Level) {
       })
     }
   }
-  return { sky, obstacles, scenery, dispose, colliders: landmark.colliders }
+  return { sky, obstacles, scenery, dispose, solids: landmark }
 }
