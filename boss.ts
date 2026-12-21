@@ -21,8 +21,17 @@ const podsAtFull = 5
 const podsAtLast = 14
 /** How many beats her eyes burn before a volley's first pod leaves. */
 const podTell = 3
-/** Each pod leaves this much further around her than the last, so a volley fans out on all sides. */
-const fanStep = Math.PI * (3 - Math.sqrt(5))
+/**
+ * Each compound eye is treated as a dome bulging out from the side of her head. A pod leaves from a facet
+ * on that dome and flies straight out the way that facet faces, so the left eye sprays left and the right
+ * eye right. Within a volley, each eye's pods step evenly around a ring of facets, this far off the eye's centre.
+ */
+const facetTilt = .95
+/** How much of that ring is used, in radians, centred on the facet that faces straight out sideways. */
+const facetArc = Math.PI * 4 / 3
+/** In her model's units: roughly the middle of her head, and how far each eye bulges. */
+const head: Point = [0, queenEyes[0][1], queenEyes[0][2] - 1.4]
+const eyeBulge = 1.25
 /** How many drones fire in a sweep, by phase. Odd, so the middle shot is the one aimed at you. A sweep starts every `sweepEvery` beats. */
 const sweepSize = [9, 13, 17] as const
 /** How fast the drones' shots fly, to judge where you will be when a sweep lands. */
@@ -34,8 +43,8 @@ const sweepSpan = 150
 const warning = .45
 
 type Shot = { at: number, drone: Raider, aim: THREE.Vector3 }
-/** `bearing` is which way around her the pod leaves, as an angle. */
-type Launch = { at: number, eye: 0 | 1, bearing: number }
+/** `around` is which facet on the eye's ring the pod leaves from, as an angle around the eye. */
+type Launch = { at: number, eye: 0 | 1, around: number }
 
 /**
  * Conducts the boss fight: flies the queen, fires seeker pods from her eyes, and has her drones shoot in
@@ -46,9 +55,9 @@ export class Boss {
   private launches: Launch[] = []
   private lastBeat = -1
   private sweeps = 0
-  private volleys = 0
   private across = new Vector3()
   private over = new Vector3()
+  private axis = new Vector3()
   private phase: Phase = 0
   private eyes: [THREE.Sprite, THREE.Sprite]
   private station = new Vector3()
@@ -79,6 +88,24 @@ export class Boss {
     return this.queen.body.localToWorld(out.set(...queenEyes[eye]))
   }
 
+  /**
+   * A facet on the ring around one eye. Writes its world position to `from` and returns the world
+   * direction it faces, which is the way a pod launched from it sets off.
+   */
+  private facet(eye: 0 | 1, around: number, from: THREE.Vector3, heading: THREE.Vector3) {
+    const axis = this.axis.set(...queenEyes[eye]).sub(from.set(...head)).normalize()
+    const across = this.across.crossVectors(axis, THREE.Object3D.DEFAULT_UP).normalize()
+    const over = this.over.crossVectors(across, axis)
+    heading.copy(axis).multiplyScalar(Math.cos(facetTilt))
+      .addScaledVector(across, Math.sin(facetTilt) * Math.cos(around))
+      .addScaledVector(over, Math.sin(facetTilt) * Math.sin(around))
+    // The dome's centre sits one bulge behind the eye's front; the facet is on its surface.
+    from.set(...queenEyes[eye]).addScaledVector(axis, -eyeBulge).addScaledVector(heading, eyeBulge * 1.05)
+    this.queen.body.updateWorldMatrix(true, false)
+    this.queen.body.localToWorld(from)
+    return heading.transformDirection(this.queen.body.matrixWorld)
+  }
+
   update(time: number, beat: number, enemies: readonly Raider[], pilot: Flight, obstacles: Obstacles, sound: Sound, barrage: Barrage, rockets: Rockets) {
     const { queen } = this
     queen.station = this.hover(beat, this.station)
@@ -95,10 +122,16 @@ export class Boss {
         // The warning: her eyes flare and she growls for three beats. Then pods leave on the half-beat, alternating eyes.
         sound.play('coil')
         const count = Math.round(podsAtFull + (podsAtLast - podsAtFull) * (1 - queen.vigor))
+        const perEye = Math.ceil(count / 2)
         for (let pod = 0; pod < count; pod++) {
-          this.launches.push({ at: time + (podTell + pod / 2) * this.beatLength, eye: pod % 2 ? 1 : 0, bearing: this.volleys * 1.1 + pod * fanStep })
+          // Alternate eyes. Each eye works its way across the outer two thirds of its ring, from above to below,
+          // so no pod sets off straight at you; the two eyes mirror each other.
+          const eye = pod % 2 ? 1 : 0
+          const turn = Math.floor(pod / 2)
+          const sweep = perEye > 1 ? (turn / (perEye - 1) - .5) * facetArc : 0
+          const around = eye ? Math.PI - sweep : sweep
+          this.launches.push({ at: time + (podTell + pod / 2) * this.beatLength, eye, around })
         }
-        this.volleys++
       }
     }
     for (const enemy of enemies) if (enemy.species === 'midge') enemy.focus = 0
@@ -121,15 +154,9 @@ export class Boss {
         charge[launch.eye] = Math.max(charge[launch.eye], 1 - (launch.at - time) / (podTell * this.beatLength))
         return true
       }
-      const from = this.eyeAt(launch.eye, this.eye)
-      // It shoots straight out sideways from her, each pod a different way around, and only then curves back in on you.
-      const toPilot = this.side.subVectors(pilot.position, queen.position).normalize()
-      const across = this.across.crossVectors(toPilot, THREE.Object3D.DEFAULT_UP)
-      if (across.lengthSq() < .01) across.set(1, 0, 0)
-      across.normalize()
-      const over = this.over.crossVectors(across, toPilot)
-      const heading = across.multiplyScalar(Math.cos(launch.bearing)).addScaledVector(over, Math.sin(launch.bearing)).addScaledVector(toPilot, .12)
-      rockets.launch(from, heading)
+      // It leaves from a facet of that eye and flies straight out the way the facet faces, then curves back in on you.
+      const heading = this.facet(launch.eye, launch.around, this.eye, this.side)
+      rockets.launch(this.eye, heading)
       return false
     })
     this.eyes.forEach((sprite, index) => {
