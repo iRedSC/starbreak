@@ -27,7 +27,7 @@ function launch(level: Level, obstacles: typeof world.obstacles, life?: LifeStat
     at: new Vector3(...level.start.at).applyMatrix4(hauler),
     facing: new Vector3(...level.start.facing).transformDirection(hauler),
   }
-  return new Flight(scene, obstacles, sound, life, start, level.range)
+  return new Flight(scene, obstacles, sound, life, start, level.range, level.pace)
 }
 let pilot = launch(levels[stage], world.obstacles)
 let battle = new Combat(scene, pilot, world.obstacles, sound, levels[stage], world.solids)

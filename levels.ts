@@ -46,6 +46,8 @@ export type Level = {
   rubble?: number
   /** Where you start and which way you face, in the landmark's space. Left out, the usual spot off to its side. */
   start?: { at: Point, facing: Point }
+  /** How many times faster your ship cruises and boosts here than in zone 1. Left out, 1. */
+  pace?: number
   /** How far from the landmark's centre you may stray before the ship is turned back. Left out, 780. */
   range?: number
   /** How thick the haze is. Left out, the usual; lower lets you see further. */

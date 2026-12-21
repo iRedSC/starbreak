@@ -14,6 +14,7 @@ export const cruiserStage: Level = {
   rubble: 2.8,
   start: { at: [900, 0, 0], facing: [-1, 0, 0] },
   range: 1350,
+  pace: 1.2,
   par: 320,
   dance: {
     slots: 18,

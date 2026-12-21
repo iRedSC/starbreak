@@ -16,6 +16,7 @@ export const rigStage: Level = {
   rubble: 2.6,
   start: { at: [900, 0, 0], facing: [-1, 0, 0] },
   range: 1350,
+  pace: 1.2,
   par: 300,
   dance: {
     slots: 18,

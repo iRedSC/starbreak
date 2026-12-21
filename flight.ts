@@ -10,9 +10,15 @@ import { Sound } from './sound'
 import { Rebounds } from './rebounds'
 
 const { clamp, damp } = MathUtils
+/** Boost speed, and the fastest the ship goes without drilling or slamming, before a level's `pace`. */
 const maxSpeed = 165
-const forwardCruise = 110
+/** Top speed under forward thrust alone, before a level's `pace`. */
+const forwardCruise = 135
+/** Top speed backing up under thrust, and sideways or up and down. */
+const reverseCruise = 110
 const strafeCruise = 66
+/** How many times harder the engines push when you thrust forward than when you strafe. */
+const forwardPush = 1.6
 export const drillSpeed = 220
 const drillDuration = .62
 const slamSpeed = 280
@@ -21,7 +27,8 @@ const slamThrow = .55
 const overdriveBleed = 120
 const rollRate = Math.PI * 2 * 4
 const rollBrake = 140
-const refillTime = 3
+/** Seconds for one boost cell to come back. */
+const refillTime = 2.4
 export const drillReach = drillSpeed * drillDuration
 const invulnerableTime = 2
 const snareTime = 2.6
@@ -171,6 +178,9 @@ export class Flight {
   private spin = 0
   private drillDirection = new Vector3()
   private ceiling = maxSpeed
+  /** Boost speed and forward cruising speed in this level. */
+  private readonly top: number
+  private readonly cruise: number
   private roll = 0
   private rolling = 0
   private rollStop = 0
@@ -202,10 +212,14 @@ export class Flight {
   /**
    * `life` carries lives and upgrades over from the previous level. `start` is where the ship begins and
    * which way it points, in world space; left out, it starts at the origin looking down -Z. `range` is how
-   * far from the level's centre it may stray before it is turned back.
+   * far from the level's centre it may stray before it is turned back. `pace` is how many times faster the
+   * ship cruises and boosts here than in zone 1.
    */
-  constructor(scene: Scene, private obstacles: Obstacles, private sound: Sound, life: LifeState = fresh, start?: { at: Vector3, facing: Vector3 }, private range = 780) {
+  constructor(scene: Scene, private obstacles: Obstacles, private sound: Sound, life: LifeState = fresh, start?: { at: Vector3, facing: Vector3 }, private range = 780, pace = 1) {
     this.life = life
+    this.top = maxSpeed * pace
+    this.cruise = forwardCruise * pace
+    this.ceiling = this.top
     if (start) {
       this.position.copy(start.at)
       this.rotation.setFromRotationMatrix(jumpLook.lookAt(origin, start.facing, up))
@@ -350,7 +364,7 @@ export class Flight {
   get drilling() { return this.spin > 0 }
   get charges() { return this.cells }
   get boosting() { return this.surge > 0 }
-  get speedFraction() { return Math.min(1, this.velocity.length() / maxSpeed) }
+  get speedFraction() { return Math.min(1, this.velocity.length() / this.top) }
 
   /** Where a slam happened this frame, handed over exactly once. */
   takeSlam() {
@@ -399,7 +413,7 @@ export class Flight {
     this.rebound = Math.max(0, this.rebound - delta * 2.5)
     this.spin = Math.max(0, this.spin - delta)
     this.punch = Math.max(0, this.punch - delta * 3.2)
-    if (!this.drilling) this.ceiling = Math.max(maxSpeed, this.ceiling - overdriveBleed * delta)
+    if (!this.drilling) this.ceiling = Math.max(this.top, this.ceiling - overdriveBleed * delta)
     if (this.cells < 3) {
       this.recharge += delta
       if (this.recharge >= refillTime) {
@@ -443,15 +457,15 @@ export class Flight {
     } else if (this.braking) {
       this.velocity.setLength(Math.max(0, this.velocity.length() - 255 * delta))
     } else if (boost && !this.snared && this.spendBoost()) {
-      this.velocity.copy(boost).applyQuaternion(this.rotation).setLength(Math.max(maxSpeed, this.velocity.length()))
+      this.velocity.copy(boost).applyQuaternion(this.rotation).setLength(Math.max(this.top, this.velocity.length()))
       this.surge = .24
       this.sound.play('boost')
     } else {
       if (boost) this.denied = .28
       const speed = Math.min(this.ceiling, this.velocity.length())
-      const cruise = thrust ? forwardCruise : strafeCruise
-      const carry = speed > forwardCruise && !this.boosting ? Math.max(forwardCruise, speed - delta * 24) : speed
-      const acceleration = MathUtils.lerp(132, 105, Math.min(1, speed / strafeCruise))
+      const cruise = thrust > 0 ? this.cruise : thrust < 0 ? reverseCruise : strafeCruise
+      const carry = speed > this.cruise && !this.boosting ? Math.max(this.cruise, speed - delta * 24) : speed
+      const acceleration = MathUtils.lerp(132, 105, Math.min(1, speed / strafeCruise)) * (thrust > 0 ? forwardPush : 1)
       if (steering) this.velocity.addScaledVector(wanted, delta * acceleration)
       if (reverse) {
         const available = Math.max(0, this.velocity.dot(this.forward) + 17)
@@ -461,7 +475,7 @@ export class Flight {
     }
     const home = arena.clone().sub(this.position)
     this.returning = home.length() > this.range
-    if (this.returning) this.velocity.lerp(home.normalize().multiplyScalar(maxSpeed), 1 - Math.exp(-delta * 9))
+    if (this.returning) this.velocity.lerp(home.normalize().multiplyScalar(this.top), 1 - Math.exp(-delta * 9))
     this.velocity.clampLength(0, this.snared ? snaredSpeed : this.ceiling)
     if (this.velocity.lengthSq() < .01) this.velocity.setScalar(0)
     const speed = this.velocity.length()
@@ -484,7 +498,7 @@ export class Flight {
       this.sound.play('slam')
     } else if (contact) {
       this.spin = 0
-      this.velocity.multiplyScalar(Math.max(forwardCruise, speed))
+      this.velocity.multiplyScalar(Math.max(this.cruise, speed))
       this.rebound = .5
       this.shake = .14
       this.sound.play('rebound')
