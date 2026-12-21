@@ -7,9 +7,9 @@ import type { Obstacles } from './orbit'
 import { drillSpeed, type Flight } from './flight'
 
 export type Species = keyof typeof swarm
-const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 4.3, lantern: 5, hornet: 3.6, dragonfly: 3.4, queen: 20, midge: 2.4, spitter: 3.4, jumper: 3.7, widow: 4.5, tarantula: 5.4, matriarch: 22, spiderling: 2.3 }
-/** Hits each bug takes. The queen is the boss. */
-const durability: Record<Species, number> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5, hornet: 2, dragonfly: 2, queen: 210, midge: 1, spitter: 2, jumper: 2, widow: 4, tarantula: 7, matriarch: 260, spiderling: 1 }
+const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 4.3, lantern: 5, hornet: 3.6, dragonfly: 3.4, queen: 20, midge: 2.4, spitter: 3.4, jumper: 3.7, widow: 4.5, tarantula: 5.4, matriarch: 38, spiderling: 2.3 }
+/** Hits each bug takes. The queen is the boss; the matriarch's number is only her core, once her legs are off and her shutters open. */
+const durability: Record<Species, number> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5, hornet: 2, dragonfly: 2, queen: 210, midge: 1, spitter: 2, jumper: 2, widow: 4, tarantula: 7, matriarch: 60, spiderling: 1 }
 /** Body radius in model units, before scaling. */
 const girth: Record<Species, number> = { wasp: 5.1, moth: 5.1, beetle: 4.2, fly: 4.6, weaver: 4.3, mantis: 4.2, lantern: 4.4, hornet: 5, dragonfly: 4.6, queen: 4.6, midge: 4.4, spitter: 4.4, jumper: 4.4, widow: 4.4, tarantula: 4.6, matriarch: 4.6, spiderling: 4.4 }
 /** Bugs that steal your ship with a tractor beam instead of shooting it, and the upgrade their rescued ship gives. */
@@ -338,6 +338,10 @@ export class Raider {
   heading: Vector3 | null = null
   /** Whether it ran into something solid on its last move. */
   bumped = false
+  /** Set from outside: its armour is shut, so hits spark off it and do nothing (a boss before her core is bared). */
+  shielded = false
+  /** Set from outside: it does not move at all, not even out of rock (a boss sunk in her asteroid). */
+  pinned = false
   private shedDelay = 0
   private transit: Transit | null = null
   private braced = false
@@ -592,6 +596,8 @@ export class Raider {
       case 'spiderling':
         // Skittering: a fast nervous jitter on top of its scuttle.
         wobble = Math.sin(time * 23 + this.index * 3.1) * .06
+        // The wind-up key on its back turns steadily, as if it were running down.
+        for (const key of this.fins) key.rotation.y += elapsed * 4.2
         break
       default:
         species satisfies never
@@ -640,6 +646,7 @@ export class Raider {
   get slot() { return this.run?.slot ?? -1 }
 
   strike() {
+    if (this.shielded) return false
     this.flash = 1
     this.integrity = Math.max(0, this.integrity - 1)
     this.shedDelay = 0
@@ -672,6 +679,10 @@ export class Raider {
       if (remaining > 0) return
       this.transit.trail.removeFromParent()
       this.transit = null
+    }
+    if (this.pinned) {
+      velocity.setScalar(0)
+      return
     }
     // `goal` is where this bug is trying to get to; null means it is committed to a straight line.
     let goal: Vector3 | null, pace: number

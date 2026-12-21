@@ -13,7 +13,7 @@ export const colonyStage: Level = {
   // From the tank farm out west to the docking ring east, the drifting hab and keel below to the solar field above.
   envelope: { x: 575, bottom: -335, top: 300, z: 615 },
   loom: .45,
-  planet: 1.4,
+  planet: 3.2,
   rubble: 3,
   start: { at: [900, 0, 0], facing: [-1, 0, 0] },
   range: 1350,

@@ -42,6 +42,8 @@ export type Level = {
   boss?: { kind: 'queen' | 'matriarch', anchor: Point }
   /** How many times larger the planet hangs in the sky than it does from the freighter lane. Left out, 1. */
   planet?: number
+  /** You are inside the planet's ring: the planet fills the sky and the ring's rock and ice stream past all around. */
+  inRing?: true
   /** How many times thicker the loose rock around the fight is. Left out, 1; above 1 you are in the asteroid belt. */
   rubble?: number
   /** Where you start and which way you face, in the landmark's space. Left out, the usual spot off to its side. */

@@ -7,10 +7,13 @@ type Point = [number, number, number]
 export type Freighter = {
   model: THREE.Group
   /**
-   * Solid boxes in model space. A box is axis-aligned unless it has a `spin`: a rotation in radians
+   * Solid boxes in model space. A box may also have a `tilt`: a further rotation in radians about its own
+   * Z axis, applied after `spin` (so its frame is translate, then turn about X by `spin`, then about Z by
+   * `tilt`), for walls that also lean toward or away from that axis: a dome, a funnel.
+   * A box is axis-aligned unless it has a `spin`: a rotation in radians
    * about the X axis through its own centre, for the walls of something round whose axis is X.
    */
-  colliders: { center: Point, size: Point, spin?: number }[]
+  colliders: { center: Point, size: Point, spin?: number, tilt?: number }[]
   /** Solid balls in model space, for anything round: asteroids, domes, tanks. */
   rocks?: { center: Point, radius: number }[]
   /**

@@ -10,7 +10,7 @@ export const cruiserStage: Level = {
   // From the bent turret out to the drifting nacelle, and from the lifeboats up to the bow's raised tip.
   envelope: { x: 430, bottom: -320, top: 220, z: 715 },
   loom: .45,
-  planet: 1.4,
+  planet: 2.4,
   rubble: 2.8,
   start: { at: [900, 0, 0], facing: [-1, 0, 0] },
   range: 1350,

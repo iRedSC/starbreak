@@ -1023,7 +1023,7 @@ export const seeker = (() => {
   return body
 })()
 
-const brood = 0x40204e, orchid = 0xd3499d, silk = 0xffedcf, serum = 0x66ffdc
+const orchid = 0xd3499d, silk = 0xffedcf, serum = 0x66ffdc
 const jointShape = new THREE.IcosahedronGeometry(1, 0)
 type SpiderLeg = [knee: Point, ankle: Point, claw: Point]
 type SpiderFrame = [front: SpiderLeg, middleFront: SpiderLeg, middleRear: SpiderLeg, rear: SpiderLeg]
@@ -1176,8 +1176,9 @@ function tarantula() {
 }
 
 export const matriarchEyes: Point[] = []
-export const matriarchSpinneret: Point = [0, .6, -4.92]
-export const matriarchFangs: [Point, Point] = [[-.24, -2.42, 4.14], [.24, -2.42, 4.14]]
+export const matriarchSpinneret: Point = [0, 0, -4.92]
+export const matriarchFangs: [Point, Point] = [[-.45, -3.55, 5.1], [.45, -3.55, 5.1]]
+export const matriarchCore: Point = [0, -.68, 3.22]
 
 function cocoon(part: Hull, [across, height, depth]: Point, size: number) {
   part.geometry(shellShape, serum, shellAt(size * .87, size, size * .87, [across, height, depth]), true)
@@ -1202,77 +1203,213 @@ export const eggSac = (() => {
   return root
 })()
 
+const brass = 0xe5a447, bronze = 0x995126, gilt = 0xffda83, gunmetal = 0x292735
+
+function cog(part: Hull, center: Point, radius: number, teeth: number, phase = 0) {
+  const [across, height, depth] = center
+  part.cylinder(brass, center, radius * .82, radius * .23, false, teeth * 2)
+  part.cylinder(gunmetal, [across, height, depth + radius * .12], radius * .65, radius * .07)
+  for (let index = 0; index < teeth; index++) {
+    const turn = phase + index * Math.PI * 2 / teeth
+    const spoke = index % 2 === 0
+    const offset = radius * (spoke ? .5 : .87)
+    part.box(brass, [across + offset * Math.cos(turn), height + offset * Math.sin(turn), depth],
+      [radius * (spoke ? 1 : .26), radius * 2.6 / teeth, radius * .34], false, [0, 0, turn])
+  }
+  part.cylinder(gilt, [across, height, depth + radius * .15], radius * .29, radius * .23, false, 6)
+}
+
+function furnace(parent: THREE.Group, center: Point, radius: number) {
+  const ember = new Hull()
+  ember.geometry(shellShape, 0xffeb99, shellAt(radius, radius, radius, [0, 0, 0]), true)
+  const core = ember.build()
+  core.name = 'core'
+  core.position.set(...center)
+  glow(core, 0xff620b, radius * 5, [0, 0, 0], .92)
+  parent.add(core)
+}
+
 function matriarch() {
   const head = new Hull()
-  head.geometry(shellShape, brood, shellAt(1.91, 1.57, 1.96, [0, .06, .94]))
-  head.geometry(shellShape, ink, shellAt(1.71, 1.13, .91, [0, .27, 2.16]))
-  const sockets: [Point, number][] = [[[.48, .23, 3], .42], [[1.23, .28, 2.78], .28], [[.38, .95, 2.79], .21], [[.94, .86, 2.63], .19]]
+  head.geometry(shellShape, gunmetal, shellAt(4.93, 4.58, 3.65, [0, 0, -1.27]))
+  head.cylinder(bronze, [0, 0, .1], 4.77, 2.1, false, 24, 5)
+  head.cylinder(gunmetal, [0, 0, 1.23], 4.42, 1.32, false, 24, 4.7)
+  for (let tick = 0; tick < 24; tick++) {
+    head.frame.makeRotationZ(tick * Math.PI / 12)
+    head.box(tick % 3 ? bronze : brass, [0, 4.37, 1.38], [.85, .89, .79])
+    head.cylinder(gilt, [0, 4.37, 1.82], .14, .19, false, 6)
+  }
+  head.frame.identity()
+  head.cylinder(brass, [0, -.68, 2.39], 1.94, 1.53, false, 16, 2.28)
+  head.cylinder(dark, [0, -.68, 3.23], 1.72, .34, false, 16)
+  head.geometry(shellShape, bronze, shellAt(3.55, 1.73, 1.23, [0, 2.25, 1.83]))
   for (const side of [-1, 1]) {
-    for (const [[across, height, depth], radius] of sockets) {
-      const eye: Point = [side * across, height, depth]
+    cog(head, [side * 3.17, .06, 2.12], 1.21, 12)
+    cog(head, [side * 3.42, -1.6, 2.17], .67, 8, .34)
+    spine(head, gilt, [side * 2.57, -.87, 2.55], [side * 3.44, -1.58, 2.56], .11, .17)
+    for (const [offset, height, depth, radius] of [[.84, 1.99, 3.47, .78], [2.21, 1.71, 3.01, .5], [.59, 3.32, 2.83, .41], [1.66, 3.04, 2.77, .39]]) {
+      const across = side * offset
+      const eye: Point = [across, height, depth]
       matriarchEyes.push(eye)
-      head.geometry(shellShape, orchid, shellAt(radius * 1.21, radius * 1.21, radius, [eye[0], height, depth - .13]))
-      head.geometry(shellShape, serum, shellAt(radius, radius, radius, eye), true)
-      head.geometry(jointShape, silk, shellAt(radius * .39, radius * .64, radius * .3, [eye[0], height, depth + radius * .87]), true)
+      head.cylinder(brass, [across, height, depth - .55], radius * 1.11, 1.08, false, 12, radius * 1.27)
+      head.cylinder(dark, eye, radius * .94, .17, false, 12)
+      head.geometry(shellShape, 0xff4512, shellAt(radius * .81, radius * .81, radius * .52, eye), true)
+      head.geometry(shellShape, 0xfff2ac, shellAt(radius * .29, radius * .56, radius * .2, [across, height, depth + radius * .42]), true)
     }
-    head.frame.makeScale(side, 1, 1)
-    head.face(0x873a83, [[.04, 1.24, 2.63], [1.97, 1.91, 1.09], [1.61, .63, 2.26]], .36)
-    for (let ridge = 0; ridge < 4; ridge++) {
-      const base: Point = [1.39, .51, 1.96 - ridge * .52]
-      const peak: Point = [2.2 + ridge * .07, 1.18 + ridge * .42, 1.55 - ridge * .72]
-      spine(head, ridge % 2 ? orchid : brood, base, peak, .43, .023)
-      spine(head, silk, base, [peak[0] + .07, peak[1] + .16, peak[2] + .04], .21, .012)
-    }
-    head.frame.identity()
   }
   const root = head.build()
-  glow(root, serum, 3.4, [0, .38, 3.29], .39)
-  abdomen(root, [0, .22, -.36], part => {
-    part.geometry(shellShape, brood, shellAt(2.47, 2.32, 2.49, [0, 1.04, -1.98]))
-    for (const side of [-1, 1]) {
-      for (let row = 0; row < 5; row++) {
-        const depth = -.63 - row * .64
-        const rise = Math.sqrt(1 - ((depth + 1.98) / 2.49) ** 2)
-        const crest: Point = [0, 1.04 + 2.29 * rise, depth]
-        const edge: Point = [side * 2.19 * rise, 1.04 + rise, depth - .41]
-        spine(part, row % 2 ? orchid : 0x853373, crest, edge, .27, .19)
-        spine(part, silk, edge, [side * 2.68 * rise, 1.69 + rise, depth - .8], .2, .012)
-        part.geometry(jointShape, serum, shellAt(.19, .16, .21, [edge[0], edge[1] + .09, edge[2] + .13]), true)
-      }
-      for (let row = 0; row < 3; row++) {
-        const depth = -.56 - row * 1.1
-        const offset = side * (row === 1 ? 1.54 : 1.21)
-        spine(part, silk, [offset, .09, depth], [offset, -1.46, depth], .21, .08)
-        cocoon(part, [offset, -1.52 + row * .09, depth], .57)
-      }
-      spine(part, orchid, [side * .77, .81, -3.63], [side * .44, .61, -4.83], .45, .18)
+  furnace(root, matriarchCore, 1.32)
+  for (const side of [-1, 1]) {
+    const door = new Hull()
+    door.frame.makeScale(side, 1, 1)
+    door.face(gunmetal, [[0, -1, 0], [-.72, -1.51, 0], [-1.77, -1.51, 0], [-1.77, 1.51, 0], [-.72, 1.51, 0], [0, 1, 0]], .34)
+    for (const height of [-.96, 0, .96]) {
+      door.box(bronze, [-.9, height, .06], [1.59, .81, .18])
+      door.box(brass, [-.92, height + .26, .2], [1.53, .2, .16])
+      door.cylinder(gilt, [-.29, height - .1, .2], .105, .13, false, 6)
     }
-    spine(part, silk, [0, .69, -4.04], matriarchSpinneret, .51, .19)
-    part.geometry(shellShape, serum, shellAt(.17, .17, .09, matriarchSpinneret), true)
-  })
-  spiderLegs(root, [
-    [[2.99, 2.24, 2.56], [4.45, .22, 3.21], [3.67, -2.34, 4.33]],
-    [[3.79, 1.02, 1.38], [4.95, -.95, 1.61], [4.56, -2.68, 2.36]],
-    [[4.12, 1.89, -.83], [5.06, -.46, -.89], [4.91, -1.91, -1.62]],
-    [[3.37, 3.13, -2.03], [4.42, 1.09, -3.29], [4.07, -.99, -4.61]],
-  ], .37, brood, 0xb34891, 'royal')
-  mouthParts(root, orchid, silk, matriarchFangs[1], .68)
+    spine(door, brass, [0, -1.18, -.14], [0, 1.18, -.14], .22, .22)
+    const shutter = door.build()
+    shutter.name = 'shutter'
+    shutter.position.set(side * 1.79, -.68, 4.96)
+    root.add(shutter)
+  }
+  const pivot: Point = [2.31, -2.18, 2.51]
+  const jaw = hinged(pivot)
+  cog(jaw, pivot, .87, 10)
+  spine(jaw, bronze, pivot, [1.92, -3.96, 4.09], .63, .48)
+  for (let coil = 0; coil < 6; coil++) {
+    const base: Point = [2.29 - coil * .057, -2.39 - coil * .24, 2.72 + coil * .21]
+    spine(jaw, gilt, base, [base[0], base[1] - .12, base[2] + .11], .67, .67)
+  }
+  spine(jaw, brass, [1.92, -3.96, 4.09], [1.41, -4.31, 4.65], .54, .39)
+  spine(jaw, pale, [1.41, -4.31, 4.65], matriarchFangs[1], .44, 0)
+  paired(root, jaw, 'jaw', pivot)
+  const arm = new Hull()
+  spine(arm, brass, [0, 0, 0], [.86, -.85, 1.35], .31, .24)
+  spine(arm, steel, [.86, -.85, 1.35], [.23, -1.31, 2.19], .23, .19)
+  cog(arm, [.86, -.85, 1.35], .43, 8)
+  for (const side of [-1, 1]) {
+    const claw: Point = [.22 + side * .36, -1.57, 2.49]
+    spine(arm, bronze, [.23, -1.31, 2.19], claw, .18, .14)
+    spine(arm, gilt, claw, [.14 + side * .13, -1.83, 2.94], .15, 0)
+  }
+  paired(root, arm, 'feeler', [3.32, -1.96, 2.08])
   return root
 }
 
+function drive(length: number, radius: number, blade = false) {
+  const beam = new Hull()
+  const end = blade ? length * .56 : length
+  beam.box(gunmetal, [0, 0, end / 2], [radius, radius * .83, end])
+  for (const side of [-1, 1]) {
+    const rail = side * radius * .68
+    beam.box(bronze, [rail, 0, end / 2], [radius * .38, radius * .99, end * .95])
+    beam.cylinder(pale, [0, rail, end * .5], radius * .21, end * .91)
+    beam.cylinder(brass, [0, rail, end * .32], radius * .32, end * .49)
+    for (let band = 0; band < 3; band++) {
+      beam.cylinder(gunmetal, [0, rail, end * (.34 + band * .09)], radius * .35, end * .035, false, 6)
+    }
+    if (!blade) {
+      beam.frame.makeRotationY(side * Math.PI / 2).setPosition(side * radius * .88, 0, end * .34)
+      cog(beam, [0, 0, 0], radius * .91, 10)
+      cog(beam, [radius * 1.39, 0, 0], radius * .62, 8, .36)
+      beam.frame.identity()
+    }
+  }
+  for (const fraction of [.08, .59, .93]) {
+    beam.cylinder(brass, [0, 0, end * fraction], radius, end * .07)
+    beam.cylinder(dark, [0, 0, end * fraction], radius * 1.03, end * .025)
+  }
+  if (blade) {
+    const tip = new Vector3(-8, 0, length)
+    for (const side of [-1, 1]) {
+      const ridge = new Vector3(5, side * 13, end - 7)
+      const bend = new Vector3(4, side * 8, 196)
+      for (const bevel of [-1, 1]) {
+        const heel = new Vector3(bevel * 14, 0, end - 7)
+        const edge = new Vector3(4 + bevel * 10, 0, 196)
+        const facets = [heel, ridge, bend, heel, bend, edge, edge, bend, tip]
+        beam.geometry(new THREE.BufferGeometry().setFromPoints(facets), bevel < 0 ? pale : brass, new Matrix4())
+      }
+    }
+  }
+  return beam.build()
+}
+
+function clockJoint() {
+  const cage = new Hull()
+  const rim = new THREE.TorusGeometry(.81, .09, 4, 16).toNonIndexed()
+  for (const angle of [0, Math.PI / 2]) {
+    cage.frame.makeRotationX(angle)
+    cage.geometry(rim, brass, new Matrix4())
+    for (let tooth = 0; tooth < 8; tooth++) {
+      const turn = (tooth + .5) * Math.PI / 4
+      cage.box(bronze, [.89 * Math.cos(turn), .89 * Math.sin(turn), 0], [.2, .23, .26], false, [0, 0, turn])
+    }
+  }
+  const joint = cage.build()
+  furnace(joint, [0, 0, 0], .76)
+  return joint
+}
+
+function hipCarrier() {
+  const ring = new Hull()
+  function arc(color: number, offset: number, inner: number, outer: number, start: number, sweep: number, steps: number, front: number, depth: number) {
+    const point = (radius: number, angle: number): Point => [offset + radius * Math.cos(angle), radius * Math.sin(angle), front]
+    for (let step = 0; step < steps; step++) {
+      const from = start + sweep * step / steps
+      const to = start + sweep * (step + 1) / steps
+      ring.face(color, [point(inner, from), point(outer, from), point(outer, to), point(inner, to)], depth)
+    }
+  }
+  const pitch = Math.PI / 4
+  for (let index = 0; index < 8; index++) {
+    ring.frame.makeRotationZ(index * pitch)
+    arc(steel, 0, 138, 146, -pitch / 2, pitch, 4, 10, 24)
+    arc(bronze, 0, 144, 212, -.156, .312, 2, 13, 28)
+    ring.face(index === 0 ? rust : brass, [[201, -25, 19], [234, -17, 19], [234, 17, 19], [201, 25, 19]], 33)
+    ring.box(gunmetal, [177, 0, 16], [47, 29, 9])
+    ring.cylinder(gilt, [177, 0, 22], 9, 6, false, 6)
+    ring.frame.makeRotationZ((index + .5) * pitch)
+    for (const side of [-1, 1]) {
+      arc(index === 0 ? rust : brass, 190, 45.5, 56, side * Math.PI / 2 - 1.1, 2.2, 5, 21, 36)
+      ring.cylinder(gunmetal, [190, side * 51, 22], 5, 6, false, 6)
+    }
+  }
+  return ring.build()
+}
+
+export const clockworkLeg = {
+  carrier: hipCarrier(),
+  thigh: drive(320, 30),
+  shin: drive(300, 22),
+  foot: drive(240, 14, true),
+  joint: clockJoint(),
+}
+
 function spiderling() {
-  const root = spiderHead(brood, serum, [[[.58, .18, 2.26], .55], [[1.22, .45, 1.77], .24]], true).build()
+  const root = spiderHead(brass, 0xff7021, [[[.58, .18, 2.26], .55], [[1.22, .45, 1.77], .24]], true).build()
   abdomen(root, [0, 0, -.31], part => {
-    part.geometry(jointShape, orchid, shellAt(1.83, 1.87, 1.94, [0, .53, -1.48]))
-    part.geometry(jointShape, serum, shellAt(.62, .61, .59, [0, 1.78, -.64]), true)
+    part.cylinder(gunmetal, [0, .38, -1.47], 1.58, 2.63, false, 8, 1.31)
+    part.cylinder(brass, [0, .38, -1.87], 1.58, .56)
+    part.cylinder(bronze, [0, .38, -2.98], 1.32, .42, false, 8, .85)
   })
+  const key = new Hull()
+  key.box(gilt, [0, .46, 0], [.29, .96, .29])
+  const loop = new THREE.TorusGeometry(.39, .13, 3, 6).toNonIndexed()
+  for (const side of [-1, 1]) key.geometry(loop, brass, new Matrix4().makeTranslation(side * .45, .99, 0))
+  const fin = key.build()
+  fin.name = 'fin'
+  fin.position.set(0, 1.56, -1.47)
+  root.add(fin)
   spiderLegs(root, [
     [[2.61, 1.28, 2.12], [3.55, .3, 2.67], [3.16, -.97, 3.08]],
     [[3.12, .12, 1.12], [3.91, -.81, 1.43], [3.58, -1.77, 1.51]],
     [[3.43, .86, -.41], [4.15, -.23, -.68], [3.93, -1.21, -1.39]],
     [[2.64, 1.94, -1.49], [3.41, .71, -2.23], [3.23, -.35, -3.26]],
-  ], .29, brood, orchid, 'young')
-  mouthParts(root, brood, silk, [.19, -1.58, 3.11], .36)
+  ], .29, bronze, gilt, 'young')
+  mouthParts(root, brass, pale, [.19, -1.58, 3.11], .36)
   return root
 }
 

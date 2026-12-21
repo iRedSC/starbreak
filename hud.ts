@@ -107,9 +107,10 @@ function waveProgress(battle: Combat) {
   meterElement.classList.toggle('boss', vigor !== null)
   if (vigor !== null) {
     // On a boss level the bar is her health, draining as she is hurt.
-    const description = `Queen at ${Math.round(vigor * 100)} percent`
+    const title = battle.bossTitle ?? ''
+    const description = `${title} at ${Math.round(vigor * 100)} percent`
     if (meterElement.getAttribute('aria-valuetext') === description) return
-    text('wave-label', 'Queen')
+    text('wave-label', title)
     element('wave-fill').style.width = `${vigor * 100}%`
     meterElement.setAttribute('aria-valuemax', '100')
     meterElement.setAttribute('aria-valuenow', String(Math.round(vigor * 100)))
@@ -169,7 +170,10 @@ export function drawHud(pilot: Flight, battle: Combat, delta: number) {
   }
   pen.shadowColor = '#040917'
   pen.shadowBlur = 4
-  for (const enemy of battle.enemies) {
+  // Bugs get an arrow at the screen's edge when out of view. A boss's joints do not, but both get lock brackets.
+  const bugs = battle.enemies.length
+  const marks = [...battle.enemies, ...battle.parts]
+  for (const [index, enemy] of marks.entries()) {
     point.copy(enemy.position).project(camera)
     const across = point.x * halfWidth, down = -point.y * halfHeight
     const locked = enemy === battle.locked || enemy === battle.drillTarget
@@ -179,6 +183,10 @@ export function drawHud(pilot: Flight, battle: Combat, delta: number) {
     const drillReady = enemy === battle.drillTarget
     pen.strokeStyle = drillReady ? '#ffd261' : locked ? '#8affff' : '#ff6864'
     if (point.z > 1 || Math.abs(across) > halfWidth - 23 || Math.abs(down) > halfHeight - 30) {
+      if (index >= bugs) {
+        pen.restore()
+        continue
+      }
       const behind = point.z > 1 ? -1 : 1
       const angle = Math.atan2(down * behind, across * behind)
       const radius = Math.min((halfWidth - 30) / Math.abs(Math.cos(angle)), (halfHeight - 66) / Math.abs(Math.sin(angle)))

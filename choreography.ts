@@ -2,7 +2,7 @@ import { CatmullRomCurve3, Vector3 } from 'three'
 import { hauler } from './orbit'
 
 export type Point = [number, number, number]
-type Box = { center: Point, size: Point, spin?: number }
+type Box = { center: Point, size: Point, spin?: number, tilt?: number }
 type Ball = { center: Point, radius: number }
 
 /**
@@ -52,13 +52,16 @@ export class Track {
     for (let index = 0; index <= samples; index++) {
       this.curve.getPointAt(index / samples, probe)
       let gap = Infinity
-      for (const { center, size, spin = 0 } of colliders) {
-        // Into the box's own frame: a spun box is turned about the X axis through its centre.
-        const up = probe.y - center[1], along = probe.z - center[2]
+      for (const { center, size, spin = 0, tilt = 0 } of colliders) {
+        // Into the box's own frame: a spun box is turned about the X axis through its centre, and a tilted one
+        // then about its own Z axis.
+        const across = probe.x - center[0], up = probe.y - center[1], along = probe.z - center[2]
         const cos = Math.cos(spin), sin = Math.sin(spin)
+        const raised = up * cos + along * sin
+        const lean = Math.cos(tilt), slope = Math.sin(tilt)
         gap = Math.min(gap, Math.hypot(
-          Math.max(0, Math.abs(probe.x - center[0]) - size[0] / 2),
-          Math.max(0, Math.abs(up * cos + along * sin) - size[1] / 2),
+          Math.max(0, Math.abs(across * lean + raised * slope) - size[0] / 2),
+          Math.max(0, Math.abs(raised * lean - across * slope) - size[1] / 2),
           Math.max(0, Math.abs(along * cos - up * sin) - size[2] / 2),
         ))
       }

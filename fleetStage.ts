@@ -13,7 +13,7 @@ export const fleetStage: Level = {
   // From the tank ship's far side to the cage's pylons, the listening mast's foot to the cage's top, and the cage to the sample raft.
   envelope: { x: 490, bottom: -360, top: 210, z: 570 },
   loom: .45,
-  planet: 1.4,
+  planet: 1.8,
   rubble: 2.6,
   start: { at: [900, 0, 0], facing: [-1, 0, 0] },
   range: 1350,

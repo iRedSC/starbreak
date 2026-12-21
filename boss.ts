@@ -33,12 +33,37 @@ export type Kit = {
 /** What a slam does around an orb: bugs inside `hurt` take a hit, and shots inside `clear` are erased. */
 export type Shock = { center: THREE.Vector3, hurt: number, clear: number }
 
+/**
+ * A piece of a boss that every weapon can hit but that is not a bug: a clockwork spider's joint.
+ * The fight treats it exactly like a bug for aiming, shots, the laser, drills and slams.
+ */
+export interface Part {
+  readonly position: THREE.Vector3
+  /** How close a shot must pass to hit it. */
+  readonly radius: number
+  /** Hits left; 0 once it has broken. */
+  readonly health: number
+  /** Shut away for now: hits clink off it, it cannot be locked onto, and slams pass it by. */
+  readonly armoured: boolean
+  /** Score for breaking it, before the chain multiplier. */
+  readonly worth: number
+  /** `damage` hits land on it at `at`, and it shows them. Returns whether it broke (and shows that too). */
+  strike(damage: number, at: THREE.Vector3): boolean
+}
+/** Anything a weapon can hit. */
+export type Target = Raider | Part
+
 /** What every boss offers the fight around her, whoever she is. */
 export interface Conductor {
   /** Her body in the swarm. */
   readonly raider: Raider
   /** Her health, from 1 to 0. */
   readonly vigor: number
+  /** Her pieces that can be hit right now, besides her body. */
+  readonly parts: readonly Part[]
+  /** How hard her swarm presses in on you, and how often it dives, each 0 to 1. */
+  readonly press: number
+  readonly dives: number
   update(time: number, beat: number, enemies: readonly Raider[], pilot: Flight): void
   /** The nearest thing of hers a shot along `path` would burst within `reach`, burst on the spot. Returns how far along it was, or null. */
   shootDown(path: THREE.Ray, reach: number, pad: number): number | null
@@ -46,6 +71,8 @@ export interface Conductor {
   shock(shock: Shock): void
   /** She has fallen: everything of hers still out there goes with her, visibly. */
   fall(): void
+  /** After she falls: plays out the rest of her death. Returns whether there is still more to show; the level waits for it. Once it returns false, she has cleaned up after herself. */
+  aftermath(time: number, pilot: Flight): boolean
   /** The level is over: take everything of hers out of the scene, silently. */
   dispose(): void
 }
@@ -118,6 +145,11 @@ export class Boss implements Conductor {
   }
 
   get raider() { return this.queen }
+  /** She is all one body. */
+  readonly parts: readonly Part[] = []
+  /** The weaker she gets, the harder her swarm presses in on you and the more often it dives. */
+  get press() { return 1 - this.vigor }
+  get dives() { return 1 - this.vigor }
   /** Her health, from 1 to 0. */
   get vigor() { return this.queen.vigor }
 
@@ -243,6 +275,8 @@ export class Boss implements Conductor {
   shock() {}
   /** Her pods and bolts are cleared by the fight itself. */
   fall() { this.dispose() }
+  /** Her death is the one burst the fight already sets off. */
+  aftermath() { return false }
 
   dispose() {
     for (const sprite of this.eyes) {

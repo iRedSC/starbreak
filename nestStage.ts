@@ -1,172 +1,170 @@
 import { Vector3 } from 'three'
 import type { Level } from './levels'
+import { legCount, legPose, newPose, segments, state, type Pose } from './limbs'
 import { nest } from './nest'
 
 const turn = Math.PI * 2
-const scratch = new Vector3()
-/** How hard a figure swells on each beat: it kicks just after the beat and fades before the next. */
+/** How hard the brood swells on each beat: it kicks just after the beat and fades before the next. */
 const pulse = (beat: number) => {
   const into = beat - Math.floor(beat)
   return Math.min(1, into * 6) * Math.exp(-3 * into)
 }
-/** Eases 0 to 1 with no jolt at either end. */
-const ease = (x: number) => x * x * (3 - 2 * x)
-/** A point `radius` out from the X axis at `angle`, the way the nest measures its rings: 0 is straight up. */
-const around = (out: Vector3, x: number, radius: number, angle: number) =>
-  out.set(x, radius * Math.cos(angle), radius * Math.sin(angle))
 
-/** The eight legs, four a side, as angles out from straight up. */
-const hips = [.52, 1.15, 1.88, 2.55]
+/** Spiderlings to a leg: one at each of these shares of the way out along it, from the knee out, where neighbouring legs are far apart. */
+const beads = [.4, .58, .76]
+/** Where spiderlings from a lost leg ride on the leg that takes them in: between its own riders. */
+const guests = [.49, .67, .31]
+/** How far a spiderling rides off the side of its leg, beyond the leg's own girth: clear of the leg wherever it swings in its sheet. */
+const riding = 64
+/** How far a spiderling's place spirals round its leg either side of straight off the sheet: it never turns into the leg's path. */
+const twist = 26 * Math.PI / 180
 
-/**
- * The figures the matriarch's spiderlings dance, each placing 24 slots in the landmark's space (+X out of the nest
- * toward you). All of them hang in the clear water in front of her, inside the ring of orb pylons, and all move to the beat.
- * Every motion repeats within 96 beats, so the whole cycle of six plays the same way each time round.
- */
-const figures: ((slot: number, beat: number, out: Vector3) => Vector3)[] = [
-  // An orb web hung in front of her: eight spokes and three rings, bellied toward you,
-  // a ripple running out along the spokes on every beat as if something struck it.
-  (slot, beat, out) => {
-    const spoke = slot % 8, ring = slot >> 3
-    const radius = 112 + ring * 86 + 20 * pulse(beat - ring * .22)
-    return around(out, 236 - ring * 34 + 10 * pulse(beat - ring * .22), radius, spoke * turn / 8 + beat * turn / 48)
-  },
-  // Her eight legs reaching out toward you, three bugs to a leg from hip to knee to foot, arched over.
-  // They walk: alternate legs swing up together every two beats, and each foot stamps on the beat.
-  (slot, beat, out) => {
-    const leg = slot % 8, joint = slot >> 3
-    const side = leg < 4 ? 1 : -1, pair = leg % 4
-    const gait = (beat / 4 + ((pair + (side > 0 ? 0 : 1)) % 2) / 2) % 1
-    // Swinging forward through the air for the first half, then pushing back along the ground.
-    const swing = gait < .5 ? 1 - 2 * ease(gait * 2) : 2 * ease(gait * 2 - 1) - 1
-    const lift = gait < .5 ? Math.sin(gait * 2 * Math.PI) : 0
-    const reach = [.3, .7, 1][joint]
-    const angle = side * (hips[pair] + .14 * swing * reach) + beat * turn / 96
-    const x = [150, 272, 168][joint] + [0, 30, 48][joint] * lift - (joint === 2 ? 16 * pulse(beat) : 0)
-    return around(out, x, [118, 212, 300][joint], angle)
-  },
-  // A curtain of six silk threads hanging across her, four bugs on each, sliding up and down out of step
-  // so a long wave rolls across it, every thread plucked taut on the beat.
-  (slot, beat, out) => {
-    const line = slot % 6, bead = slot / 6 | 0
-    const z = (line - 2.5) * 92
-    const sway = Math.min(185, Math.sqrt(312 * 312 - z * z) - 106)
-    const middle = sway * Math.sin(beat * turn / 16 + line * turn / 6)
-    const spacing = 64 + 9 * pulse(beat - line * .12)
-    return out.set(232 + 34 * Math.sin(beat * turn / 32 + line * .9), middle + (bead - 1.5) * spacing, z)
-  },
-  // A funnel of four rings narrowing toward you, each ring turning faster than the one behind it,
-  // so its spiral lines wind up; a gulp runs down its throat toward you on every beat.
-  (slot, beat, out) => {
-    const ring = slot % 4, place = slot >> 2
-    const radius = (285 - ring * 70) * (1 + .09 * pulse(beat - ring * .2))
-    const angle = place * turn / 6 + ring * turn / 12 + beat * turn / 96 * [3, 4, 6, 8][ring]
-    return around(out, 125 + ring * 92, radius, angle)
-  },
-  // A cocoon: one long strand wound round and round an egg shape lying toward you. It spins so the
-  // winding seems to crawl along it, and on every beat it twitches, as if something inside kicked.
-  (slot, beat, out) => {
-    const along = -1 + (slot + .5) / 12
-    const kick = pulse(beat)
-    const radius = (35 + 135 * Math.sqrt(1 - along * along)) * (1 + .1 * kick)
-    const bend = 22 * Math.sin(along * Math.PI + beat * turn / 8)
-    around(out, 250 + 150 * along * (1 - .05 * kick), radius, slot * .916 + beat * turn / 24)
-    return out.setY(out.y + bend)
-  },
-  // The widow's hourglass: two triangles tip to tip, the bugs trickling round each one
-  // a place every two beats like falling sand, the top one way and the bottom the other, as it slowly turns over.
-  (slot, beat, out) => {
-    const lower = slot % 2, place = slot >> 1
-    const tick = Math.floor(beat / 2) + ease(beat / 2 % 1)
-    const step = ((place + (lower ? -tick : tick)) % 12 + 12) % 12
-    const edge = step / 4 | 0, part = step % 4 / 4
-    const corners = [[262, -146], [262, 146], [45, 0]]
-    const from = corners[edge], to = corners[(edge + 1) % 3]
-    const swell = 1 + .06 * pulse(beat)
-    const up = (from[0] + (to[0] - from[0]) * part) * (lower ? -1 : 1) * swell
-    const across = (from[1] + (to[1] - from[1]) * part) * swell
-    const spin = beat * turn / 96
-    return out.set(214, up * Math.cos(spin) - across * Math.sin(spin), up * Math.sin(spin) + across * Math.cos(spin))
-  },
-]
-
-/** Where slot `slot` sits in figure `figure`, before any melting. */
-const place = (figure: number, slot: number, beat: number, out: Vector3) =>
-  figures[(figure % figures.length + figures.length) % figures.length](slot, beat, out)
-
-/**
- * Which place in its phrase's figure each slot takes. A melt slides every bug in a straight line from its place in
- * one figure to its place in the next, so each new figure hands out its places to whoever is nearest, which keeps
- * the lines short and keeps them from tangling. Worked out a phrase at a time, the first time each phrase is danced.
- */
-const casting: number[][] = [Array.from({ length: 24 }, (_, slot) => slot)]
-const from = new Vector3(), to = new Vector3()
-function cast(phrase: number) {
-  while (casting.length <= phrase) {
-    const before = casting.length - 1, previous = casting[before]
-    // How far apart the old and new places are through the melt, summed over a few moments of it.
-    const cost = previous.map(seat => Array.from({ length: 24 }, (_, next) => {
-      let total = 0
-      for (const beat of [11, 13, 15, 16]) {
-        place(before, seat, before * 16 + beat, from)
-        total += from.distanceToSquared(place(before + 1, next, before * 16 + beat, to))
-      }
-      return total
-    }))
-    // Start with the order the slots already have, then trade places between any two slots while that brings them nearer.
-    const chosen = Array.from({ length: 24 }, (_, slot) => slot)
-    for (let improved = true; improved;) {
-      improved = false
-      for (let a = 0; a < 24; a++) for (let b = a + 1; b < 24; b++) {
-        if (cost[a][chosen[b]] + cost[b][chosen[a]] < cost[a][chosen[a]] + cost[b][chosen[b]] - 1e-6) {
-          [chosen[a], chosen[b]] = [chosen[b], chosen[a]]
-          improved = true
-        }
-      }
-    }
-    casting.push(chosen)
-  }
-  return casting[Math.max(0, phrase)]
+/** The eight legs as they stand at one beat, worked out once for all 24 places. */
+const legs = Array.from({ length: legCount }, newPose)
+let posedAt = NaN
+function poseAll(beat: number) {
+  if (beat === posedAt) return
+  for (let leg = 0; leg < legCount; leg++) legPose(leg, beat, legs[leg])
+  posedAt = beat
 }
 
-/** Zone 2's boss: the matriarch at the heart of her nest, her brood dancing in front of her to the music. */
+const along = new Vector3(), side = new Vector3(), across = new Vector3(), axis = new Vector3(1, 0, 0)
+/**
+ * A point `share` of the way out along the standing part of `pose` (as far as `left` segments reach), set off to
+ * one side of the leg's sheet by its girth and `riding`, spiralled round it by `spin`.
+ */
+function ride(pose: Pose, left: number, share: number, sign: number, spin: number, swell: number, out: Vector3) {
+  const chain = [pose.hip, pose.knee, pose.ankle, pose.tip]
+  const length = segments.slice(0, left).reduce((total, { length }) => total + length, 0)
+  let distance = share * length, part = 0
+  while (part < left - 1 && distance > segments[part].length) distance -= segments[part++].length
+  along.subVectors(chain[part + 1], chain[part]).normalize()
+  out.copy(chain[part]).addScaledVector(along, distance)
+  // Straight off the leg's sheet, which stands square to the face through the whole leg: found from where the
+  // leg reaches across the face, turned to the same hand as the hip's own side so it never flips.
+  const reachY = pose.knee.y + pose.ankle.y + pose.tip.y - 3 * pose.hip.y, reachZ = pose.knee.z + pose.ankle.z + pose.tip.z - 3 * pose.hip.z
+  side.set(0, -reachZ, reachY)
+  if (side.y * -pose.hip.z + side.z * pose.hip.y < 0) side.negate()
+  side.normalize().multiplyScalar(sign)
+  across.crossVectors(along, side).normalize()
+  const offset = segments[part].girth + riding + swell
+  return out.addScaledVector(side, offset * Math.cos(spin)).addScaledVector(across, offset * Math.sin(spin))
+}
+
+/**
+ * Where spiderling `slot` rides at `beat`: three to a leg, beads strung down its side, turning with the ring.
+ * They spiral a little round their leg on a two-bar cycle and swell out on every beat. A leg that has lost
+ * segments keeps its riders on what is left; one gone at the hip hands them to the nearest legs still standing,
+ * and with every leg gone they swarm in a ring in front of her.
+ */
+function brood(slot: number, beat: number, out: Vector3) {
+  poseAll(beat)
+  const owner = slot % legCount, place = Math.floor(slot / legCount)
+  // The nearest leg still standing, alternating sides outward from its own.
+  let host = -1, away = 0
+  for (let step = 0; step < legCount && host < 0; step++) {
+    const leg = (owner + (step % 2 ? 1 : -1) * Math.ceil(step / 2) + legCount) % legCount
+    if (state.attached[leg] > 0) { host = leg; away = step }
+  }
+  // Only a whole leg next door takes riders in; the rest swarm in a ring in front of her, turning with the ring.
+  if (host < 0 || (host !== owner && (away > 1 || state.attached[host] < 3))) {
+    const angle = slot * turn / 24 + beat * turn / 64
+    const radius = 140 + 14 * pulse(beat)
+    return out.set(290 + 50 * (slot % 3), radius * Math.cos(angle), radius * Math.sin(angle))
+  }
+  const left = state.attached[host], guest = host !== owner
+  // A guest rides in the gaps between its host's own riders, on the side it came from, a little further along the
+  // further it came, so guests from different legs never share a place.
+  const share = guest ? guests[place] + .04 * (away - 1) : beads[place]
+  const sign = guest ? ((owner - host + legCount) % legCount < legCount / 2 ? 1 : -1) : place % 2 ? -1 : 1
+  const spin = twist * Math.sin(beat * turn / 8 + slot * 1.7)
+  return ride(legs[host], left, share, sign, spin, 10 * pulse(beat - place * .12), out)
+}
+
+/** The 24 places at one beat, laid out together so they can make room for each other. */
+const places = Array.from({ length: 24 }, () => new Vector3())
+let placedAt = NaN
+/** How close two spiderlings may sit. */
+const apart = 28
+const between = new Vector3()
+function layout(beat: number) {
+  if (beat === placedAt) return places
+  places.forEach((place, slot) => brood(slot, beat, place))
+  // A few rounds of making room: out of the legs, then apart from each other, ending out of the legs.
+  for (let round = 0; round < 4; round++) {
+    places.forEach(clear)
+    for (let a = 0; a < 24; a++) for (let b = a + 1; b < 24; b++) {
+      const gap = between.subVectors(places[b], places[a]).length()
+      if (gap >= apart) continue
+      if (gap < 1e-6) between.set(0, 1, 0)
+      between.normalize().multiplyScalar((apart - gap) / 2 + .5)
+      places[a].sub(between)
+      places[b].add(between)
+    }
+  }
+  // A place in the crook of a knee can be pushed from one segment into the other, so the last clearing goes round a few times.
+  for (let round = 0; round < 10; round++) places.forEach(clear)
+  placedAt = beat
+  return places
+}
+
+const toward = new Vector3(), segment = new Vector3()
+/** How close a spiderling may come to a leg: its girth and this much more. */
+const room = 46
+/** Moves a place just far enough out of any standing leg it is too close to. */
+function clear(out: Vector3) {
+  for (let leg = 0; leg < legCount; leg++) {
+    const pose = legs[leg], chain = [pose.hip, pose.knee, pose.ankle, pose.tip]
+    for (let part = 0; part < state.attached[leg]; part++) {
+      segment.subVectors(chain[part + 1], chain[part])
+      const share = Math.min(1, Math.max(0, toward.subVectors(out, chain[part]).dot(segment) / segment.lengthSq()))
+      toward.addScaledVector(segment, -share)
+      const short = segments[part].girth + room - toward.length()
+      if (short > 0) out.addScaledVector(toward.normalize(), short)
+    }
+  }
+  return out
+}
+
+/** Zone 2's boss: the clockwork matriarch sunk in her cavern wall, her legs turning round her like a wheel, her brood riding them. */
 export const nestStage: Level = {
   sector: 'SECTOR 10',
   name: 'The nest',
-  music: '/grim-triumphant-cadence.mp3',
-  tempo: { bpm: 137.108, first: .287 },
+  music: '/arachnid-ostinato.mp3',
+  tempo: { bpm: 147.01, first: .287 },
   landmark: nest,
-  // From the brood chamber behind the web out to the forward stones, and the whole cup of stones around.
-  envelope: { x: 560, bottom: -780, top: 780, z: 790 },
+  // The sealed cavern: the quarried rock behind her, the chamber hugging her legs' reach, the gate at its front.
+  envelope: { x: 1000, bottom: -1300, top: 1300, z: 1300 },
   loom: .45,
-  planet: 1.4,
-  rubble: 3,
-  // You start in open water off the mouth of the cup, looking in at her.
-  start: { at: [950, 0, 0], facing: [-1, 0, 0] },
-  range: 1250,
-  haze: .0006,
+  // The planet fills the sky and the ring's ice streams past: seen through the gate.
+  inRing: true,
+  // Nothing outside shows but through the gate.
+  rubble: 1,
+  // You start just inside the shut gate, looking down the chamber at her.
+  start: { at: [860, 0, 0], facing: [-1, 0, 0] },
+  // The walls keep you in; this only has to sit outside them.
+  range: 1400,
+  haze: .00045,
+  // The ship flies a little faster here than in zone 1.
+  pace: 1.2,
   par: 320,
-  // She hovers at the heart of the cup, in front of her web.
+  // She sits in her socket in the middle of the back wall.
   boss: { kind: 'matriarch', anchor: [0, 0, 0] },
   // Her and nineteen spiderlings from the waves. The dance has 24 places, so the rest are left for what hatches from her egg sacs.
   crowd: 20,
   opening: ['spiderling', 'spiderling', 'spiderling', 'spiderling', 'spiderling', 'spiderling', 'spiderling', 'spiderling'],
   dance: {
     slots: 24,
-    heart: [230, 0, 0],
-    // A new figure every sixteen beats of the music, melting into the next over the last five, every one swelling on the beat.
-    formation: (slot, time, out, beat) => {
-      const phrase = Math.floor(beat / 16), within = beat / 16 - phrase
-      place(phrase, cast(phrase)[slot], beat, out)
-      const melt = Math.min(1, Math.max(0, (within - 11 / 16) / (5 / 16)))
-      return melt > 0 ? out.lerp(place(phrase + 1, cast(phrase + 1)[slot], beat, scratch), ease(melt)) : out
-    },
-    entries: [
-      // In from open water, close past the upper orb pylon, then spiralling down round the inside of the cup and up into the dance.
-      [[920, 400, 440], [620, 330, 240], [330, 300, 80], [210, 130, -290], [110, -230, -250], [60, -330, 110], [80, 0, 340], [150, 290, 120], [220, 160, -150]],
-      // Out of the brood chamber behind her, past the egg mass, round the rim of the great web and forward into the dance.
-      [[-640, 0, 0], [-560, -150, 50], [-470, -300, 30], [-300, -400, 0], [-150, -480, -40], [0, -400, -160], [120, -220, -270], [210, 60, -250]],
-    ],
+    heart: [260, 0, 0],
+    formation: (slot, _time, out, beat) => out.copy(layout(beat)[slot]),
+    // Each wave pours out of one of the six pipe mouths in the back wall, straight out along +X, then curls
+    // round toward the hips to climb onto the legs.
+    entries: [0, 1, 3, 4, 5, 7].map(index => {
+      const angle = index * turn / 8, curl = angle + .35
+      const at = (x: number, radius: number, angle: number): [number, number, number] =>
+        [x, Math.round(radius * Math.cos(angle)), Math.round(radius * Math.sin(angle))]
+      return [at(16, 430, angle), at(110, 430, angle), at(210, 420, angle + .12), at(290, 380, curl), at(330, 330, curl + .2)]
+    }),
   },
   // Wave after wave of her brood, for as long as she lives.
   wings: [

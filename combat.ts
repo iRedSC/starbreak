@@ -12,7 +12,7 @@ import { Pickups } from './pickups'
 import { Tractor } from './tractor'
 import { Captives } from './captives'
 import { Lunges } from './lunge'
-import { Boss, type Conductor, type Kit } from './boss'
+import { Boss, type Conductor, type Kit, type Part, type Target } from './boss'
 import { Matriarch } from './matriarch'
 import { Rockets } from './rockets'
 import { hauler } from './orbit'
@@ -26,18 +26,23 @@ type BossKind = NonNullable<Level['boss']>['kind']
 /** A species that flies a formation slot, which is what a boss's drones must be. */
 type Flier = ConstructorParameters<typeof Routine>[2]
 /**
- * Every boss, by the kind a level names: the bug she is, the drones she hatches, and who conducts her
+ * Every boss, by the kind a level names: what her health bar calls her, the bug she is, the drones she hatches, and who conducts her
  * fight. Naming a new kind in `Level` will not compile until it has a row here.
  */
-const bosses: Record<BossKind, { species: Species, drone: Flier, conduct: (raider: Raider, kit: Kit) => Conductor }> = {
-  queen: { species: 'queen', drone: 'midge', conduct: (raider, kit) => new Boss(raider, kit) },
-  matriarch: { species: 'matriarch', drone: 'spiderling', conduct: (raider, kit) => new Matriarch(raider, kit) },
+const bosses: Record<BossKind, { title: string, species: Species, drone: Flier, conduct: (raider: Raider, kit: Kit) => Conductor }> = {
+  queen: { title: 'Queen', species: 'queen', drone: 'midge', conduct: (raider, kit) => new Boss(raider, kit) },
+  matriarch: { title: 'Matriarch', species: 'matriarch', drone: 'spiderling', conduct: (raider, kit) => new Matriarch(raider, kit) },
 }
-/** Where a boss fight stands. A level without one stays `none`; a fight only ever moves on to `fallen`. */
+/**
+ * Where a boss fight stands. A level without one stays `none`; a fight only ever moves on to `fallen`.
+ * A fallen boss's `remains` play out the rest of her death, and are null once they have.
+ */
 type Reign =
   | { stage: 'none' }
   | { stage: 'fighting', conductor: Conductor }
-  | { stage: 'fallen' }
+  | { stage: 'fallen', remains: Conductor | null }
+/** What landed a blow on a boss's part: it decides the hitch and whether a break gives a boost back. */
+type Blow = 'shot' | 'drill' | 'slam'
 /** The most bugs alive at once when a level does not say. */
 const usualCrowd = 16
 
@@ -81,6 +86,10 @@ const fanStep = .1
 const rescues = { A: 'rescueA', B: 'rescueB', C: 'rescueC' } as const
 /** Hits a drill does to a boss, which it cannot kill outright. */
 const drillOnBoss = 4
+/** Hits a drill does to a boss's part, such as a joint: enough to nearly break an ankle on its own. */
+const drillOnPart = 5
+/** A slam's shock runs through metal: a boss's parts this much further out than the bugs it reaches are rattled for this many hits. */
+const slamOnPart = { reach: 280, damage: 4 }
 /**
  * The laser has to dwell. It lands its first hit only after this long on one bug, then each further
  * hit on that same bug comes sooner, down to a floor. Sweeping it across a swarm does nothing;
@@ -104,7 +113,7 @@ for (const [color, width, opacity] of [[0xffffff, .5, 1], [0x6ff3ff, 1.5, .5], [
   beam.scale.set(width, width, 1)
   lance.add(beam)
 }
-type Shot = { mesh: THREE.Group, path: THREE.Ray, limit: number, traveled: number, gun: Gun, spent: Set<Raider> }
+type Shot = { mesh: THREE.Group, path: THREE.Ray, limit: number, traveled: number, gun: Gun, spent: Set<Target> }
 
 export class Combat {
   enemies: Raider[]
@@ -121,6 +130,10 @@ export class Combat {
   private purgeDelay = 0
   /** How many beats into the level's music we are, with a fraction. Set every frame by the game loop. */
   beat = 0
+  /** What the boss's health bar calls her, or null on a level without one. */
+  bossTitle: string | null = null
+  /** The boss's pieces that can be hit and locked onto right now, besides her body. */
+  get parts() { return this.boss?.parts ?? [] }
   /** The boss's health from 1 to 0, or null on a level without one. */
   get bossVigor() {
     const { reign } = this
@@ -133,7 +146,10 @@ export class Combat {
   get waveCount() { return this.reinforcements.waveCount }
   private finale = 0
   /** The level ends once the last kill has played out and any freed ship has made it back to you. */
-  get cleared() { return this.finale >= .68 && !Object.values(rescues).some(kind => this.pickups.has(kind)) }
+  get cleared() {
+    const dying = this.reign.stage === 'fallen' && this.reign.remains !== null
+    return this.finale >= .68 && !dying && !Object.values(rescues).some(kind => this.pickups.has(kind))
+  }
   get time() { return this.elapsed }
   bestChain = 0
   private effects = new Wreckage()
@@ -151,7 +167,7 @@ export class Combat {
   private lance = lance.clone()
   private scorch = glow(this.group, 0x9ff6ff, 15, [0, 0, 0])
   /** The bug the laser is dwelling on, how long since its last hit there, and how long the next hit takes. */
-  private laserTarget: Raider | null = null
+  private laserTarget: Target | null = null
   private laserCharge = 0
   private laserNeed = laserFirst
   private laserHum = 0
@@ -160,8 +176,8 @@ export class Combat {
   private chainTime = 0
   private elapsed = 0
   private cannon = 0
-  locked: Raider | null = null
-  drillTarget: Raider | null = null
+  locked: Target | null = null
+  drillTarget: Target | null = null
   combo = 0
   hit = 0
   kill = 0
@@ -175,7 +191,8 @@ export class Combat {
     this.enemies = createSwarm(course, this.flock, level.opening)
     this.crowd = level.crowd ?? usualCrowd
     if (level.boss) {
-      const { species, drone, conduct } = bosses[level.boss.kind]
+      const { title, species, drone, conduct } = bosses[level.boss.kind]
+      this.bossTitle = title
       const raider = new Raider(species, this.enemies.length, new Vector3(...level.boss.anchor).applyMatrix4(hauler), 1)
       this.enemies.push(raider)
       let hatched = 0
@@ -213,6 +230,7 @@ export class Combat {
     this.snares.dispose()
     this.lunges.dispose()
     this.boss?.dispose()
+    if (this.reign.stage === 'fallen') this.reign.remains?.dispose()
     this.rockets.dispose()
     this.captives.dispose()
     for (const enemy of this.enemies) enemy.dispose()
@@ -223,7 +241,13 @@ export class Combat {
     for (const enemy of this.enemies) enemy.idle(time, this.pilot.position)
   }
 
-  private visible(enemy: Raider) {
+  /** Everything a weapon can hit right now: every bug, and any parts of the boss's. */
+  private get targets(): readonly Target[] {
+    const parts = this.boss?.parts
+    return parts?.length ? [...this.enemies, ...parts] : this.enemies
+  }
+
+  private visible(enemy: Target) {
     const offset = enemy.position.clone().sub(this.pilot.position)
     const distance = offset.length()
     return this.obstacles.distance(this.pilot.position, offset.normalize(), distance) >= distance - 2
@@ -231,8 +255,10 @@ export class Combat {
 
   private selectTrack() {
     const { forward, camera } = this.pilot
-    let best = Infinity, chosen: Raider | null = null
-    for (const enemy of this.enemies) {
+    let best = Infinity, chosen: Target | null = null
+    for (const enemy of this.targets) {
+      // Nothing to lock onto behind armour.
+      if (!(enemy instanceof Raider) && enemy.armoured) continue
       const direction = enemy.position.clone().sub(camera.position)
       const range = direction.length()
       const angle = direction.angleTo(forward)
@@ -251,9 +277,11 @@ export class Combat {
     this.sound.play(gun.size > 1 ? 'heavy' : 'shoot')
     const aim = camera.position.clone().addScaledVector(forward, this.obstacles.distance(camera.position, forward, 240))
     const up = new Vector3(0, 1, 0).applyQuaternion(rotation)
+    // Each volley takes the next `fan` muzzles in the order the ship lists them, left to right: with as many
+    // barrels as shots in a fan, every shot leaves the barrel that points its way.
+    const first = this.cannon++ * gun.fan
     for (let shot = 0; shot < gun.fan; shot++) {
-      this.cannon = (this.cannon + 1) % muzzles.length
-      const source = model.ship.localToWorld(muzzles[this.cannon].clone())
+      const source = model.ship.localToWorld(muzzles[(first + shot) % muzzles.length].clone())
       // A fan spreads left and right of where you are aiming; its middle shot goes straight there.
       const heading = aim.clone().sub(source).normalize().applyAxisAngle(up, (shot - (gun.fan - 1) / 2) * fanStep)
       if (gun.jitter) heading.add(new Vector3().randomDirection().multiplyScalar(gun.jitter * Math.random())).normalize()
@@ -268,12 +296,13 @@ export class Combat {
     }
   }
 
-  /** The nearest bug a ray touches within `reach`, and how far along the ray that is. */
-  private firstHit(path: THREE.Ray, reach: number, pad = 0, skip?: ReadonlySet<Raider>) {
-    let target: Raider | undefined
-    for (const enemy of this.enemies) {
+  /** The nearest target a ray touches within `reach`, and how far along the ray that is. */
+  private firstHit(path: THREE.Ray, reach: number, pad = 0, skip?: ReadonlySet<Target>) {
+    let target: Target | undefined
+    for (const enemy of this.targets) {
       if (skip?.has(enemy)) continue
-      this.hitbox.set(enemy.position, enemy.radius * .83 + pad)
+      // A bug's shape is rounder than its radius; a part's radius is its true size.
+      this.hitbox.set(enemy.position, (enemy instanceof Raider ? enemy.radius * .83 : enemy.radius) + pad)
       const inside = this.hitbox.containsPoint(path.origin)
       if (!inside && !path.intersectSphere(this.hitbox, this.contact)) continue
       const entry = inside ? 0 : path.origin.distanceTo(this.contact)
@@ -284,8 +313,10 @@ export class Combat {
     return { target, reach }
   }
 
-  /** `damage` hits on a bug at `at`, with everything that should happen when they land. Returns whether it died. */
-  private strike(target: Raider, at: THREE.Vector3, damage = 1) {
+  /** `damage` hits on a target at `at`, with everything that should happen when they land. Returns whether it died or broke. */
+  private strike(target: Target, at: THREE.Vector3, damage = 1, blow: Blow = 'shot') {
+    if (target instanceof Raider ? target.shielded : target.armoured) return this.clink(at)
+    if (!(target instanceof Raider)) return this.strikePart(target, at, damage, blow)
     this.hit = 1
     for (let hit = 0; hit < damage; hit++) {
       if (target.strike()) {
@@ -297,6 +328,32 @@ export class Combat {
     this.sound.play('hit')
     this.effects.spray(at, 12 * damage, .65)
     return false
+  }
+
+  /** Hits on a boss's part. It shows them itself; breaking one scores like a kill and chains. */
+  /** A hit on shut armour: a dull clink and a few pale sparks, and no hit marker, so it never reads as damage. */
+  private clink(at: THREE.Vector3) {
+    this.sound.play('tally')
+    this.effects.spray(at, 4, .3)
+    return false
+  }
+
+  private strikePart(part: Part, at: THREE.Vector3, damage: number, blow: Blow) {
+    this.hit = 1
+    if (!part.strike(damage, at)) return false
+    this.kill = 1
+    this.pauseFrame = Math.max(this.pauseFrame, blow === 'drill' ? .095 : .06)
+    this.pilot.impact(blow === 'drill' ? 1.4 : .8)
+    // Breaking something with a drill gives a boost back; a slam has already refilled them all.
+    if (blow === 'drill') this.pilot.refund()
+    this.combo = this.chainTime > 0 ? Math.min(8, this.combo + 1) : 1
+    this.bestChain = Math.max(this.bestChain, this.combo)
+    this.chainTime = 3.2
+    this.score += part.worth * this.combo
+    if (this.locked === part) this.locked = null
+    if (this.drillTarget === part) this.drillTarget = null
+    if (this.laserTarget === part) this.laserTarget = null
+    return true
   }
 
   /**
@@ -395,8 +452,9 @@ export class Combat {
     this.effects.burst(queen.position, facing, 300)
     queen.dispose()
     this.enemies.splice(this.enemies.indexOf(queen), 1)
-    this.boss?.fall()
-    this.reign = { stage: 'fallen' }
+    const conductor = this.boss
+    conductor?.fall()
+    this.reign = { stage: 'fallen', remains: conductor }
     this.snares.release(queen)
     this.reinforcements.stop()
     this.rockets.clear(queen.position, Infinity)
@@ -461,6 +519,12 @@ export class Combat {
         this.effects.spray(enemy.position, 14, .8)
       }
     }
+    // A boss's parts in reach are rattled, the shock running out to each as a line of sparks.
+    for (const part of [...this.boss?.parts ?? []]) {
+      if (!part.health || part.armoured || part.position.distanceTo(center) > slamOnPart.reach + part.radius) continue
+      for (let step = 1; step <= 5; step++) this.effects.spray(this.contact.lerpVectors(center, part.position, step / 6), 3, .55)
+      this.strike(part, part.position.clone(), slamOnPart.damage, 'slam')
+    }
     for (const bolt of this.barrage.clear(center, slamClear)) this.effects.spray(bolt, 4, .7)
     this.rockets.clear(center, slamClear)
     // Silk in the air comes apart too, in a pale puff.
@@ -489,11 +553,43 @@ export class Combat {
     } else pilot.glance(away.clone())
   }
 
-  private checkDrill() {
+  /**
+   * Drilling into a boss's part, such as a joint: like drilling her, it does heavy damage and ricochets you
+   * away at slam speed, still drilling, with a shock ring where you hit.
+   */
+  private drillInto(part: Part) {
+    const { pilot } = this
+    if (!pilot.drilling || !part.health) return
+    const away = this.contact.subVectors(pilot.position, part.position)
+    const shell = part.radius + 2.3
+    if (away.length() >= shell) return
+    away.normalize()
+    pilot.position.copy(part.position).addScaledVector(away, shell)
+    if (this.elapsed < this.bossGuard) return
+    this.bossGuard = this.elapsed + .35
+    pilot.ricochet(away.clone())
+    // Armour throws you off with a clink and nothing more.
+    if (part.armoured) {
+      this.clink(pilot.position)
+      return
+    }
+    this.pauseFrame = Math.max(this.pauseFrame, .08)
+    this.effects.burst(pilot.position, pilot.camera.quaternion, 80)
+    this.strike(part, pilot.position.clone(), drillOnPart, 'drill')
+  }
+
+  private checkDrill(): Target | null {
     const { position, forward, charges, drilling } = this.pilot
     if (!charges || drilling) return null
     const reach = this.obstacles.distance(position, forward, drillReach)
-    return this.enemies.find(enemy => enemy.inDrillPath(position, forward, reach)) ?? null
+    const bug = this.enemies.find(enemy => enemy.inDrillPath(position, forward, reach))
+    if (bug) return bug
+    // A part holds still enough to treat as fixed for the moment a drill takes.
+    return this.boss?.parts.find(part => {
+      const offset = this.contact.subVectors(part.position, position)
+      const along = THREE.MathUtils.clamp(offset.dot(forward), 0, reach)
+      return part.health > 0 && !part.armoured && offset.addScaledVector(forward, -along).length() < part.radius + 2.3
+    }) ?? null
   }
 
   update(input: Input, delta: number) {
@@ -530,18 +626,20 @@ export class Combat {
         this.destroy(enemy, 'drill')
       } else if (enemy.diving && enemy.position.distanceTo(this.pilot.position) < enemy.drillRadius * .87) this.pilot.damage()
     }
+    for (const part of [...this.boss?.parts ?? []]) this.drillInto(part)
     this.advanceShots(delta)
     if (!this.enemies.length && this.reinforcements.exhausted) {
       this.finale += delta
       this.pilot.immune = Math.max(this.pilot.immune, 1)
     }
     this.course.beat = this.beat
-    // The weaker a boss gets, the harder her swarm presses in on you and the more often it dives.
-    const fury = this.boss ? 1 - this.boss.vigor : 0
-    this.course.press = fury
+    // Each boss says how hard her swarm presses in on you and how often it dives.
+    this.course.press = this.boss?.press ?? 0
     this.course.focus.lerp(this.pilot.position, 1 - Math.exp(-delta * 1.3))
-    this.flock.update(this.elapsed, this.pilot, this.obstacles, Math.max(this.reinforcements.pressure, fury))
+    this.flock.update(this.elapsed, this.pilot, this.obstacles, Math.max(this.reinforcements.pressure, this.boss?.dives ?? 0))
     this.boss?.update(this.elapsed, this.beat, this.enemies, this.pilot)
+    const { reign } = this
+    if (reign.stage === 'fallen' && reign.remains && !reign.remains.aftermath(this.elapsed, this.pilot)) this.reign = { stage: 'fallen', remains: null }
     this.rockets.update(delta, this.pilot, this.obstacles)
     if (this.purge.length && (this.purgeDelay -= delta) <= 0) {
       this.purgeDelay = .07

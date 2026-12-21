@@ -1,495 +1,854 @@
 import * as THREE from 'three'
-import type { Point } from './choreography'
-import type { Conductor, Kit, Shock } from './boss'
+import type { Conductor, Kit, Part, Shock } from './boss'
 import type { Flight } from './flight'
-import { eggSac, glow, matriarchEyes, matriarchSpinneret } from './models'
+import { clockworkLeg, glow } from './models'
 import { hauler } from './orbit'
 import type { Raider } from './swarm'
+import { hipAt, joints as jointKinds, legCount, legPose, legWindup, newPose, nextStrike, resetLimbs, segments, settles, state, type Pose, type Strike } from './limbs'
 
-const { Vector3 } = THREE
-
-/** The fight escalates twice, as her health passes these marks. */
-type Phase = 0 | 1 | 2
-const phaseAt = (vigor: number): Phase => vigor > .66 ? 0 : vigor > .33 ? 1 : 2
+const { Vector3, Color } = THREE
 
 /**
- * How each phase plays. Beats are beats of the music.
- *
- * NETS: her spiderlings fire together so their bolts arrive at the same instant as a spider web around
- * you: spokes from a hub plus rings. The cells between strands are the gaps. A faint web is drawn where
- * it will land for the whole wind-up, so you can pick a cell, run clear, or break for an orb on the rim.
- * `netEvery` is beats between nets, `netTell` the fewest beats from that faint web to the bolts landing,
- * `spokes` and `rings` its shape, `reach` how far the spokes run from the hub.
- *
- * SILK: she spits a fan of `globs` web globs from her mouth with every `silkEvery`th net, timed to reach
- * you just before that net lands. Caught, you crawl; drilling tears you free.
- *
- * EGG SACS: every `eggEvery` beats she lays `eggs` sacs that drift out into the arena, swell on the beat
- * for `ripen` beats, then each hatches `brood` spiderlings into the dance. One shot pops a sac.
- *
- * `perchEvery` is how many beats she holds a perch before gliding to the next.
+ * The clockwork matriarch: a huge spider sunk in her asteroid, eight long legs dancing to the music.
+ * Her legs hurt to touch. You break them at the joints from the outside in, ankle, knee, then hip, and
+ * only once every leg is off at the hip do her shutters open on the core, the one place she can be hurt.
  */
-const acts = [
-  { netEvery: 16, netTell: 6, spokes: 6, rings: [95], reach: 150, silkEvery: 2, globs: 3, eggEvery: 32, eggs: 1, ripen: 8, brood: 2, perchEvery: 32 },
-  { netEvery: 12, netTell: 5, spokes: 7, rings: [80, 160], reach: 185, silkEvery: 1, globs: 3, eggEvery: 24, eggs: 2, ripen: 6, brood: 3, perchEvery: 16 },
-  { netEvery: 8, netTell: 4, spokes: 8, rings: [80, 165], reach: 215, silkEvery: 1, globs: 5, eggEvery: 16, eggs: 2, ripen: 4, brood: 3, perchEvery: 16 },
-] as const
 
-/** Nothing is thrown for this many beats from the start, while you take in the nest. */
-const openingGrace = 8
-/** As she weakens, every net grows by up to this share on top of its phase's size. */
-const netGrowth = .2
-/** How far apart the bolts along a strand land. A ship needs 11 to slip between two, so a strand is a wall unless you are exact. */
-const strandStep = 20
-/** How far ahead of you a net is laid: this share of where you will be at landing if you hold your course. Running still beats it. */
-const netLead = .55
-/** The fewest spiderlings in formation that can make a net. */
-const netCrew = 4
-/** How fast her spiderlings' bolts fly (the same as every bug's), to time each so the whole net lands at once. */
+/** Hits each joint takes, hip, knee, ankle. Outer joints are easy to reach and weak; hips sit deep in her reach. */
+const jointHealth = [14, 10, 7] as const
+/** Score for breaking each joint, hip, knee, ankle, before the chain multiplier. */
+const jointWorth = [1500, 600, 300] as const
+/** How big the burst is when each joint breaks, hip, knee, ankle. */
+const breakBurst = [170, 120, 85] as const
+/** How long a joint takes to settle after it lights up as the next one to break, in seconds. */
+const wakeTime = .8
+/** Lifetime of a torn-off piece tumbling away before it bursts, in seconds: at least this, plus up to `debrisSpread`. */
+const debrisLife = 1.5
+const debrisSpread = .9
+/** How hard a torn-off piece is flung out from her body, in m/s, on top of how fast it was already moving. */
+const debrisFling = 110
+/** Seconds between the sparks a tumbling piece trails. */
+const debrisSparks = .05
+
+/** The ship's own radius, for touching legs. */
+const shipRadius = 2.3
+/** A leg that touches you throws you clear at least this fast, in m/s, away from it. */
+const knock = 150
+/** After drilling off a leg, this long before the same can happen again, in seconds, so one touch is one bounce. */
+const legGuard = .35
+/** The most sub-steps a fast leg is checked in, between two frames, so it cannot pass through the ship unseen. */
+const sweepSteps = 10
+
+/**
+ * Her one attack with bullets: the RAKE. The spiderlings riding her lead leg (the next to strike) all fire at
+ * once, so their bolts land together on the very beat that leg's strike lands, as straight rows through where
+ * you will be, the first row lying along the line the leg strikes down. A faint line shows each row for the whole wind-up and the firing
+ * spiderlings light up just before they fire; slip off the line, or break for an orb.
+ * `every` is beats between rakes, `rows` how many rows cross at your position, `half` bolts each side of the
+ * crossing, `tell` the fewest beats from the faint line to landing. By act, then once her core is bare.
+ */
+const rakes = {
+  0: { every: 4, rows: 1, half: 7, tell: 2 },
+  1: { every: 4, rows: 2, half: 7, tell: 2 },
+  2: { every: 3, rows: 2, half: 8, tell: 2 },
+  bare: { every: 3, rows: 3, half: 8, tell: 2 },
+} as const
+/** The first rake is called this many beats in: barely time to see her. */
+const openingGrace = 2
+/**
+ * How hard her spiderlings press in on you and how often they dive, 0 to 1, rising with the joints broken.
+ * They press only part way, so the dance still mostly rides her legs; dives come every 4.6 s at the start, 3.6 s at the end.
+ */
+const pressFrom = .2, pressTo = .55
+const divesFrom = .6, divesTo = 1
+/** The act rises as this many joints of the 24 are broken. */
+const actAt = [8, 16] as const
+/** How far apart bolts land along a row. A ship needs 11 between two, so a row is a wall unless you are exact. */
+const rakeStep = 18
+/** How far ahead of you a rake is laid: this share of where you will be when it lands if you hold course. */
+const rakeLead = .5
+/** If no leg strikes within this many beats of the soonest a rake could land, it lands on its own beat instead. */
+const rakeWait = 6
+/** The fewest spiderlings in formation that can make a rake, and the most that join one. */
+const rakeCrew = 4
+const rakeCrewMost = 10
+/** How fast her spiderlings' bolts fly (the same as every bug's), to time each so a whole rake lands at once. */
 const boltSpeed = 205
-/** How long before its first bolt leaves a spiderling lights up, in seconds. */
+/** How long before its first bolt a spiderling lights up, in seconds. */
 const warning = .45
-/** Seconds after landing that a net's bolts carry on before the strands snap; by then they are well past you. */
-const netAfter = 1
-/** Seconds the faint web takes to fade once its net has landed. */
-const ghostFade = .45
+/** Seconds after landing that a rake's bolts carry on before they snap; by then they are well past you. */
+const rakeAfter = 1
+/** Seconds the faint line takes to fade once its rake has landed. */
+const ghostFade = .4
 
-/** How many beats her mouth glows before she spits. */
-const silkWindup = 2
-/** How many beats before a net lands her silk should reach you. */
-const silkEarly = 1.5
-/** Faster than your cruise (110), slower than a boost (165): holding course gets you webbed, a boost escapes. */
-const silkSpeed = 150
-/** She only spits when you are this close; a glob comes apart after flying this far. */
-const silkReach = 720
-/** Radians between neighbouring globs of a fan. */
-const silkFan = .15
+/** When her last hip breaks: this many beats of stillness, then her shutters grind open over this many. */
+const hushBeats = 1
+const grindBeats = 2
+/** How far each shutter swings open, in radians around its hinge. */
+const shutterSwing = 1.83
 
-/** How many beats her spinneret glows before the first sac leaves; then one leaves every beat. */
-const eggWindup = 2
-/** A sac leaves her at this speed and glides to a stop about speed / drag out. */
-const eggSpeed = 170
-const eggDrag = .85
-const eggSize = 7
-/** How close a shot has to pass to pop a sac. Generous: shooting them is the answer. */
-const eggBurst = 11
-
-/** Spots she glides between, in the landmark's space around her anchor. She never leaves the clear water in front of the web. */
-const perches: readonly Point[] = [[0, 0, 0], [25, 150, -135], [25, -145, 140], [25, 140, 150], [25, -150, -140]]
-/** Her mouth, in her model's space: where silk leaves her. */
-const mouth: Point = [0, -.91, 4.14]
+/** Her death: blasts ripple across her face, one this often, this many, then the last and biggest. */
+const deathEvery = .13
+const deathBlasts = 9
+const deathFinal = 1.35
+const deathFinalBurst = 560
 
 const turn = Math.PI * 2
 /** How hard something swells on each beat: 1 on the beat, fading before the next. */
 const pulse = (beat: number) => Math.exp(-5 * (beat - Math.floor(beat)))
+const ease = (x: number) => x * x * (3 - 2 * x)
 
-/** One bolt of a net. Each strand point is fired by one spiderling, timed to land with all the others. */
+/** Where the fight against her stands. It only moves forward, through `advance`. */
+type Fight =
+  /** Legs on, shutters shut: her body takes nothing. */
+  | { stage: 'armoured' }
+  /** The last hip just broke: a beat where nothing fires. */
+  | { stage: 'hushed', until: number }
+  /** Her shutters are grinding open. */
+  | { stage: 'opening', from: number, until: number }
+  /** Her core is bare and takes damage until she falls. */
+  | { stage: 'bare' }
+
+function advance(fight: Fight, time: number, hipsLeft: number, beatLength: number): Fight {
+  switch (fight.stage) {
+    case 'armoured':
+      return hipsLeft ? fight : { stage: 'hushed', until: time + hushBeats * beatLength }
+    case 'hushed':
+      return time < fight.until ? fight : { stage: 'opening', from: time, until: time + grindBeats * beatLength }
+    case 'opening':
+      return time < fight.until ? fight : { stage: 'bare' }
+    case 'bare':
+      return fight
+  }
+}
+
+/** Her death, once it starts. */
+type Death =
+  | { stage: 'alive' }
+  | { stage: 'dying', from: number, blasts: number }
+  | { stage: 'done' }
+
+/** One bolt of a rake. Each point of a row is fired by one spiderling, timed to land with all the others. */
 type Thread =
   | { stage: 'waiting', drone: Raider }
   | { stage: 'flying', bolt: THREE.Object3D }
   /** Its spiderling died, a slam tore it out, or it snapped after landing. */
   | { stage: 'gone' }
 
-type Net = {
+type Rake = {
   called: number
   lands: number
-  /** Where each bolt lands, one per thread. */
   points: THREE.Vector3[]
   threads: Thread[]
-  /** Pairs of point indices joined by a strand of the faint web. */
+  /** Pairs of point indices joined by the faint line. */
   strands: [number, number][]
   ghost: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>
 }
 
-type Spit = { at: number, globs: number }
-type Sac = { mesh: THREE.Object3D, velocity: THREE.Vector3, hatches: number, laid: number }
+/** A torn-off piece of leg, tumbling away trailing sparks until it bursts. */
+type Debris = { body: THREE.Object3D, velocity: THREE.Vector3, axis: THREE.Vector3, spin: number, life: number, spark: number }
 
-const silkLine = new THREE.LineBasicMaterial({ color: 0xdcffb0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending })
+const rakeLine = new THREE.LineBasicMaterial({ color: 0xffc070, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending })
+/** A joint's core, full of fight, and nearly broken. */
+const coreFull = new Color(0xffb347), coreWeak = new Color(0xc0140a), white = new Color(0xffffff)
+/** A sealed joint's core: barely lit. */
+const sealedColor = new Color(0x2a1c18)
+/** The heat that builds on a leg about to strike. */
+const heatColor = new Color(0xff3a10)
+
+/** One leg at one moment, as its three joints and tip in order. */
+const points = (pose: Pose) => [pose.hip, pose.knee, pose.ankle, pose.tip] as const
+
+/** The tinted parts of a cloned core: its luminous mesh and its glow. */
+type Core = { mesh: THREE.MeshBasicMaterial, glow: THREE.SpriteMaterial, sprite: THREE.Sprite, size: number }
+function takeCore(model: THREE.Object3D): Core | null {
+  const core = model.getObjectByName('core')
+  if (!core) return null
+  let mesh: THREE.MeshBasicMaterial | null = null, sprite: THREE.Sprite | null = null
+  core.traverse(part => {
+    if (part instanceof THREE.Sprite) {
+      part.material = part.material.clone()
+      sprite = part
+    } else if (part instanceof THREE.Mesh && part.material instanceof THREE.MeshBasicMaterial) {
+      part.material = mesh = part.material.clone()
+    }
+  })
+  if (!mesh || !sprite) return null
+  const glowSprite: THREE.Sprite = sprite
+  return { mesh, glow: glowSprite.material, sprite: glowSprite, size: glowSprite.scale.x }
+}
 
 /**
- * Conducts the matriarch's fight: flies her between perches and schedules her nets, silk and egg sacs,
- * all on the beat of the level's music.
+ * Where a joint stands, read from how many segments its leg has left, so a leg always has exactly one live
+ * joint: its outermost. The ones further in are sealed until it breaks.
  */
+type JointStage = 'live' | 'sealed' | 'gone'
+const stageOf = (leg: number, place: number): JointStage => {
+  const outermost = state.attached[leg] - 1
+  return place === outermost ? 'live' : place < outermost ? 'sealed' : 'gone'
+}
+
+class Joint implements Part {
+  readonly position = new Vector3()
+  readonly radius: number
+  readonly worth: number
+  readonly max: number
+  private left: number
+  flash = 0
+  /** 1 the moment it becomes the live joint, settling to 0. */
+  wake = 0
+  readonly core: Core | null
+
+  constructor(readonly leg: number, readonly place: 0 | 1 | 2, readonly model: THREE.Object3D, private react: (joint: Joint, at: THREE.Vector3, damage: number) => void) {
+    this.radius = jointKinds[place].radius
+    this.worth = jointWorth[place]
+    this.max = this.left = jointHealth[place]
+    this.core = takeCore(model)
+  }
+
+  get health() { return this.left }
+  get stage() { return stageOf(this.leg, this.place) }
+  /** Sealed behind the joint further out: hits clink off it. */
+  get armoured() { return this.stage === 'sealed' }
+
+  strike(damage: number, at: THREE.Vector3) {
+    if (this.stage !== 'live' || !this.left) return false
+    this.left = Math.max(0, this.left - damage)
+    this.flash = 1
+    this.react(this, at, damage)
+    return this.left === 0
+  }
+
+}
+
+type Leg = {
+  /** Where it is this frame and last frame, in the world. */
+  pose: Pose
+  before: Pose
+  /** Which way is out from her body at its hip, in the world: the leg's segments keep their tops this way. */
+  out: THREE.Vector3
+  segments: THREE.Object3D[]
+  joints: Joint[]
+  heat: THREE.MeshLambertMaterial
+  tell: THREE.Sprite
+}
+
 export class Matriarch implements Conductor {
+  private fight: Fight = { stage: 'armoured' }
+  private death: Death = { stage: 'alive' }
+  private legs: Leg[] = []
+  private live: Joint[] = []
+  private rakes: Rake[] = []
+  private rakesCalled = 0
+  private debris: Debris[] = []
   private lastBeat = -1
   private lastTime: number | null = null
-  private phase: Phase = 0
-  private nets: Net[] = []
-  private netsCalled = 0
-  private spits: Spit[] = []
-  /** When each of the next sacs leaves her. */
-  private layings: number[] = []
-  private sacs: Sac[] = []
-  private perch = 0
-  private station = new Vector3()
-  private eyes: THREE.Sprite[]
-  private mouthGlow: THREE.Sprite
-  private wombGlow: THREE.Sprite
-  /** The spinneret's rest point in her abdomen's own space, so it follows the abdomen as it curls. */
-  private spinneret = new Vector3()
-  private abdomen: THREE.Object3D
+  private legGuardUntil = 0
+  /** The act the fight has earned, and the beat it takes over: the next seam in the dance, so no leg jolts. */
+  private earned: 0 | 1 | 2 = 0
+  private actAt: number | null = null
+  private shipBefore: THREE.Vector3 | null = null
+  private center: THREE.Vector3
+  private facing = new THREE.Quaternion()
+  private shutters: THREE.Object3D[]
+  private core: Core | null
+  private local = newPose()
   private scratch = new Vector3()
   private aim = new Vector3()
-  private sphere = new THREE.Sphere()
-  private touch = new Vector3()
+  private near = new Vector3()
+  private grip = new Vector3()
+  private gripBefore = new Vector3()
+  private push = new Vector3()
+
+  /** Her core's full health, for the boss bar. */
+  private coreMax: number
 
   constructor(readonly raider: Raider, private kit: Kit) {
-    const { group } = kit
-    this.eyes = matriarchEyes.map(() => glow(group, 0xff3a6a, 1, [0, 0, 0], 0))
-    this.mouthGlow = glow(group, 0x9dff3c, 1, [0, 0, 0], 0)
-    this.wombGlow = glow(group, 0xffb347, 1, [0, 0, 0], 0)
-    this.abdomen = raider.body.getObjectByName('tail') ?? raider.body
-    // Measured now, at rest, so later it rides along with however the abdomen is posed.
-    raider.body.updateWorldMatrix(true, true)
-    this.abdomen.worldToLocal(raider.body.localToWorld(this.spinneret.set(...matriarchSpinneret)))
-    raider.station = this.perchAt(0, this.station).clone()
+    resetLimbs()
+    this.coreMax = raider.health
+    this.center = new Vector3(...kit.anchor).applyMatrix4(hauler)
+    // Sunk in her socket and facing straight out of the rock, whatever you do.
+    raider.pinned = true
+    raider.shielded = true
+    raider.station = null
+    raider.position.copy(this.center)
+    raider.heading = new Vector3(1, 0, 0).transformDirection(hauler)
+    this.shutters = raider.body.children.filter(part => part.name === 'shutter')
+    this.core = takeCore(raider.body)
+    const metal = clockworkLeg.thigh.getObjectByProperty('type', 'Mesh') as THREE.Mesh | undefined
+    const base = metal?.material instanceof THREE.MeshLambertMaterial ? metal.material : new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })
+    const kinds = [clockworkLeg.thigh, clockworkLeg.shin, clockworkLeg.foot]
+    for (let leg = 0; leg < legCount; leg++) {
+      const heat = base.clone()
+      const parts = kinds.map(kind => {
+        const part = kind.clone()
+        part.traverse(mesh => { if (mesh instanceof THREE.Mesh && mesh.material instanceof THREE.MeshLambertMaterial) mesh.material = heat })
+        kit.group.add(part)
+        return part
+      })
+      const joints = jointKinds.map(({ radius }, place) => {
+        const model = clockworkLeg.joint.clone()
+        model.scale.setScalar(radius / .96)
+        kit.group.add(model)
+        return new Joint(leg, place as 0 | 1 | 2, model, (joint, at, damage) => this.struck(joint, at, damage))
+      })
+      const out = hipAt(leg, new Vector3()).sub(new Vector3(...kit.anchor)).setX(0).normalize().transformDirection(hauler)
+      const pose = this.worldPose(leg, 0, newPose())
+      this.legs.push({ pose, before: this.copyPose(pose, newPose()), out, segments: parts, joints, heat, tell: glow(kit.group, 0xff4a18, 1, [0, 0, 0], 0) })
+    }
+    this.refresh()
+    this.draw(0, 0)
   }
 
-  get vigor() { return this.raider.vigor }
+  get parts(): readonly Part[] { return this.live }
 
-  private get act() { return acts[this.phase] }
-
-  /** Where she should be at `beat`: her current perch, bobbing gently. */
-  private perchAt(beat: number, out: THREE.Vector3) {
-    const [x, y, z] = perches[this.perch]
-    const { anchor } = this.kit
-    return out.set(anchor[0] + x, anchor[1] + y + 12 * Math.sin(beat * Math.PI / 4), anchor[2] + z + 8 * Math.sin(beat * Math.PI / 8)).applyMatrix4(hauler)
+  /** The bar is every hit she has left, legs first, then her core, so it drains at the pace you land hits. */
+  get vigor() {
+    let left = this.raider.health, whole = this.coreMax
+    for (const leg of this.legs) for (const joint of leg.joints) {
+      whole += joint.max
+      left += joint.health
+    }
+    return left / whole
   }
 
-  /** A point in her model's space, in the world. */
-  private onBody(point: Point, out: THREE.Vector3) {
-    this.raider.body.updateWorldMatrix(true, true)
-    return this.raider.body.localToWorld(out.set(...point))
+  /** How far through her legs you are, 0 to 1. */
+  private get broken() {
+    return this.legs.reduce((sum, leg) => sum + leg.joints.filter(joint => !joint.health).length, 0) / (legCount * jointKinds.length)
+  }
+  get press() { return this.fight.stage === 'armoured' ? pressFrom + (pressTo - pressFrom) * this.broken : pressTo }
+  get dives() { return this.fight.stage === 'armoured' ? divesFrom + (divesTo - divesFrom) * this.broken : divesTo }
+
+  private get hipsLeft() { return state.attached.filter(attached => attached > 0).length }
+
+  private worldPose(leg: number, beat: number, out: Pose) {
+    legPose(leg, beat, this.local)
+    for (const key of ['hip', 'knee', 'ankle', 'tip'] as const) out[key].copy(this.local[key]).applyMatrix4(hauler)
+    return out
   }
 
-  private spinneretAt(out: THREE.Vector3) {
-    this.raider.body.updateWorldMatrix(true, true)
-    return this.abdomen.localToWorld(out.copy(this.spinneret))
+  private copyPose(from: Pose, to: Pose) {
+    for (const key of ['hip', 'knee', 'ankle', 'tip'] as const) to[key].copy(from[key])
+    return to
   }
 
-  /** The time at which beat `beat` falls, given that beat `now` falls at `time`. */
-  private timeOf(beat: number, now: number, time: number) {
-    return time + (beat - now) * this.kit.beatLength
+  /** The joints still on her legs: the live ones to break, and the sealed ones a shot clinks off. */
+  private refresh() {
+    this.live = []
+    for (const leg of this.legs) for (const joint of leg.joints) if (joint.stage !== 'gone') this.live.push(joint)
+    const broken = this.broken * legCount * jointKinds.length
+    this.earned = this.fight.stage !== 'armoured' || broken >= actAt[1] ? 2 : broken >= actAt[0] ? 1 : 0
+  }
+
+  private escalate(beat: number) {
+    if (this.earned === state.act) {
+      this.actAt = null
+      return
+    }
+    this.actAt ??= settles(beat)
+    if (beat < this.actAt) return
+    state.act = this.earned
+    this.actAt = null
+    this.kit.sound.play('roar')
   }
 
   update(time: number, beat: number, enemies: readonly Raider[], pilot: Flight) {
-    const { raider, kit } = this
     const delta = this.lastTime === null ? 0 : Math.min(.1, time - this.lastTime)
     this.lastTime = time
-    const phase = phaseAt(raider.vigor)
-    if (phase !== this.phase) {
-      this.phase = phase
-      kit.sound.play('roar')
-    }
+    this.facing.copy(pilot.camera.quaternion)
+    const next = advance(this.fight, time, this.hipsLeft, this.kit.beatLength)
+    if (next.stage !== this.fight.stage) this.enter(next)
+    this.fight = next
+    this.raider.shielded = next.stage !== 'bare'
+    this.escalate(beat)
     const whole = Math.floor(beat)
     if (whole !== this.lastBeat) {
       this.lastBeat = whole
-      const act = this.act
-      // On phrase boundaries she glides to her next perch.
-      if (whole > 0 && whole % act.perchEvery === 0) this.perch = (this.perch + 1) % perches.length
-      if (!raider.arriving && pilot.lives > 0 && whole >= openingGrace) {
-        if (whole % act.netEvery === 0) this.callNet(time, beat, whole, enemies, pilot)
-        if (whole % act.eggEvery === act.eggEvery / 2 + 2) this.callEggs(time, beat, whole)
-      }
+      const rake = this.rake
+      if (rake && !this.raider.arriving && pilot.lives > 0 && whole >= openingGrace && whole % rake.every === 0) this.callRake(time, beat, whole, enemies, pilot)
     }
-    raider.station = this.perchAt(beat, this.station)
     for (const enemy of enemies) if (enemy.species === 'spiderling') enemy.focus = 0
-    this.flyNets(time, beat)
-    this.flySilk(time, pilot)
-    this.flySacs(time, beat, delta, pilot)
+    this.draw(beat, delta)
+    if (pilot.lives > 0) this.touch(pilot, delta)
+    this.shipBefore = (this.shipBefore ?? new Vector3()).copy(pilot.position)
+    this.flyRakes(time, beat)
+    this.tumble(delta)
+    this.shine(time, beat, delta)
+  }
+
+  /** What she throws right now, or nothing while her shutters open. */
+  private get rake() {
+    switch (this.fight.stage) {
+      case 'armoured': return rakes[state.act]
+      case 'bare': return rakes.bare
+      default: return null
+    }
+  }
+
+  private enter(fight: Fight) {
+    const { sound, barrage, effects } = this.kit
+    if (fight.stage === 'hushed') {
+      // A beat of stillness: everything she has in the air comes apart, and nothing new comes.
+      for (const at of barrage.clear(this.center, Infinity)) effects.spray(at, 3, .5)
+      for (const rake of this.rakes) this.dropRake(rake)
+      this.rakes = []
+    } else if (fight.stage === 'opening') sound.play('bank')
+    else if (fight.stage === 'bare') {
+      sound.play('roar')
+      effects.burst(this.coreAt(this.scratch), this.facing, 140)
+    }
+    this.refresh()
+  }
+
+  private coreAt(out: THREE.Vector3) {
+    const core = this.raider.body.getObjectByName('core')
+    if (!core) return out.copy(this.center)
+    core.updateWorldMatrix(true, false)
+    return core.getWorldPosition(out)
+  }
+
+  /** Places every leg where the dance has it at `beat`, and shows how close each is to striking. */
+  private draw(beat: number, delta: number) {
+    this.legs.forEach((leg, index) => {
+      this.copyPose(leg.pose, leg.before)
+      this.worldPose(index, beat, leg.pose)
+      if (!delta) this.copyPose(leg.pose, leg.before)
+      const attached = state.attached[index]
+      const at = points(leg.pose)
+      leg.segments.forEach((part, place) => {
+        if (place >= attached) return
+        part.position.copy(at[place])
+        part.up.copy(leg.out)
+        part.lookAt(at[place + 1])
+        part.scale.z = at[place].distanceTo(at[place + 1]) / segments[place].length
+      })
+      for (const joint of leg.joints) {
+        if (joint.place >= attached) continue
+        joint.position.copy(at[joint.place])
+        joint.model.position.copy(joint.position)
+        joint.model.quaternion.copy(leg.segments[joint.place].quaternion)
+      }
+      // The wind-up: heat floods the leg and a glow swells at its striking end.
+      const windup = attached ? THREE.MathUtils.clamp(legWindup(index, beat), 0, 1) : 0
+      const heat = windup * windup
+      leg.heat.emissive.copy(heatColor).multiplyScalar(heat * .9)
+      leg.tell.position.copy(at[attached])
+      leg.tell.material.opacity = Math.min(1, heat * 1.3)
+      leg.tell.scale.setScalar((40 + 170 * heat) * (1 + (windup > .85 ? .15 * Math.sin(beat * 60) : 0)))
+    })
   }
 
   /**
-   * Lays out a net where you will be and hands its bolts to the spiderlings in formation, each a stretch
-   * of strand, so killing one leaves a gap. It lands on a beat at least `netTell` beats away, later if
-   * the furthest spiderling needs longer to reach it.
+   * The legs are solid. Touching one costs a life (the usual immunity after a hit still applies) and throws you
+   * clear; drilling into one bounces you off it unhurt. Each segment is checked as a capsule swept from where it
+   * was last frame, against where you were, so a fast leg cannot pass through you between frames.
    */
-  private callNet(time: number, beat: number, whole: number, enemies: readonly Raider[], pilot: Flight) {
-    const crew = enemies.filter(enemy => enemy.species === 'spiderling' && enemy.settled && !enemy.arriving).sort((a, b) => a.slot - b.slot)
-    if (crew.length < netCrew) return
-    const act = this.act
+  private touch(pilot: Flight, delta: number) {
+    const from = this.shipBefore ?? pilot.position
+    for (let index = 0; index < legCount; index++) {
+      const leg = this.legs[index]
+      const now = points(leg.pose), then = points(leg.before)
+      for (let place = 0; place < state.attached[index]; place++) {
+        // The segment, then the joint at its root, which is a ball and thicker than the segment.
+        if (this.sweep(pilot, from, now[place], now[place + 1], then[place], then[place + 1], segments[place].girth + shipRadius, delta)) return
+        if (this.sweep(pilot, from, now[place], now[place], then[place], then[place], jointKinds[place].radius + shipRadius, delta)) return
+      }
+    }
+  }
+
+  /** Whether the capsule from `a` to `b` (from `a0` to `b0` last frame) touched the ship on the way, and if so, throws the ship off it. */
+  private sweep(pilot: Flight, from: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, a0: THREE.Vector3, b0: THREE.Vector3, reach: number, delta: number) {
+    const moved = Math.max(a.distanceTo(a0), b.distanceTo(b0), pilot.position.distanceTo(from))
+    const steps = Math.min(sweepSteps, Math.max(1, Math.ceil(moved / (reach * .8))))
+    for (let step = 1; step <= steps; step++) {
+      const share = step / steps
+      const start = this.grip.lerpVectors(a0, a, share)
+      const end = this.gripBefore.lerpVectors(b0, b, share)
+      const ship = this.aim.lerpVectors(from, pilot.position, share)
+      this.closest(start, end, ship, this.near)
+      if (ship.distanceTo(this.near) >= reach) continue
+      this.shove(pilot, a, b, a0, b0, delta, reach)
+      return true
+    }
+    return false
+  }
+
+  /** The nearest point to `point` on the segment from `a` to `b`, written to `out`. Returns how far along it is, 0 to 1. */
+  private closest(a: THREE.Vector3, b: THREE.Vector3, point: THREE.Vector3, out: THREE.Vector3) {
+    const length = this.push.subVectors(b, a).lengthSq()
+    const along = length > 0 ? THREE.MathUtils.clamp(this.scratch.subVectors(point, a).dot(this.push) / length, 0, 1) : 0
+    out.copy(a).addScaledVector(this.push, along)
+    return along
+  }
+
+  private shove(pilot: Flight, a: THREE.Vector3, b: THREE.Vector3, a0: THREE.Vector3, b0: THREE.Vector3, delta: number, girth: number) {
+    const along = this.closest(a, b, pilot.position, this.near)
+    const was = this.gripBefore.lerpVectors(a0, b0, along)
+    const legVelocity = this.grip.subVectors(this.near, was).multiplyScalar(delta > 0 ? 1 / delta : 0)
+    const normal = this.aim.subVectors(pilot.position, this.near)
+    // Still clear of it means it swept right through you: you go the way it was swinging.
+    if (normal.length() >= girth || normal.lengthSq() < 1e-6) normal.copy(legVelocity.lengthSq() > 1e-6 ? legVelocity : this.push.subVectors(this.near, this.center))
+    normal.normalize()
+    pilot.position.copy(this.near).addScaledVector(normal, girth + .5)
+    if (pilot.drilling) {
+      if (this.lastTime! >= this.legGuardUntil && pilot.velocity.dot(normal) < 0) {
+        this.legGuardUntil = this.lastTime! + legGuard
+        pilot.ricochet(normal.clone())
+        this.kit.effects.spray(pilot.position, 18, .8)
+      }
+      return
+    }
+    pilot.damage()
+    pilot.glance(normal.clone())
+    const away = pilot.velocity.dot(normal) - legVelocity.dot(normal)
+    if (away < knock) pilot.velocity.addScaledVector(normal, knock - away)
+    this.kit.effects.spray(this.near, 10, .7)
+  }
+
+  /** A joint took a hit: it flashes and spits sparks, and if that broke it, everything beyond it on the leg tears off. */
+  private struck(joint: Joint, at: THREE.Vector3, damage: number) {
+    const { effects, sound } = this.kit
+    if (joint.health) {
+      effects.spray(at, Math.min(30, 8 + 6 * damage), .65)
+      sound.play('hit')
+      return
+    }
+    const leg = this.legs[joint.leg]
+    const attached = state.attached[joint.leg]
+    effects.burst(joint.position, this.facing, breakBurst[joint.place])
+    effects.spray(joint.position, 60, 1.3)
+    sound.play('kill')
+    sound.play(joint.place === 0 ? 'slam' : 'heavy')
+    joint.model.removeFromParent()
+    // Everything beyond the break comes away: the segments from it outward and the joints on them.
+    // Only the outermost joint is ever live, so all that comes away is the segment beyond it.
+    for (let place = joint.place; place < attached; place++) this.throwAway(leg.segments[place], leg, place)
+    state.attached[joint.leg] = joint.place
+    if (!joint.place) leg.tell.visible = false
+    else {
+      // The next joint in lights up with a flourish: that is where to go next.
+      const next = leg.joints[joint.place - 1]
+      next.wake = 1
+      effects.burst(next.position, this.facing, 55)
+      effects.spray(next.position, 24, .8)
+      sound.play('repair')
+    }
+    this.refresh()
+  }
+
+  /** Sends one piece of a leg tumbling off into space. Segments spin about their middle, not their end. */
+  private throwAway(piece: THREE.Object3D, leg: Leg, place: number) {
+    const now = points(leg.pose), then = points(leg.before)
+    const middle = new Vector3().lerpVectors(now[place], now[place + 1], .5)
+    const was = new Vector3().lerpVectors(then[place], then[place + 1], .5)
+    const pivot = new THREE.Group()
+    pivot.position.copy(middle)
+    this.kit.group.add(pivot)
+    pivot.attach(piece)
+    const swing = middle.clone().sub(was).multiplyScalar(60).clampLength(0, 260)
+    const velocity = middle.clone().sub(this.center).setLength(debrisFling + Math.random() * 60).add(swing).add(new Vector3().randomDirection().multiplyScalar(40))
+    this.debris.push({ body: pivot, velocity, axis: new Vector3().randomDirection(), spin: 1.5 + Math.random() * 3, life: debrisLife + Math.random() * debrisSpread, spark: 0 })
+  }
+
+  private tumble(delta: number) {
+    const { effects, sound } = this.kit
+    this.debris = this.debris.filter(piece => {
+      piece.life -= delta
+      piece.body.position.addScaledVector(piece.velocity, delta)
+      piece.velocity.multiplyScalar(Math.exp(-.35 * delta))
+      piece.body.rotateOnAxis(piece.axis, piece.spin * delta)
+      if ((piece.spark -= delta) <= 0) {
+        piece.spark = debrisSparks
+        effects.spray(piece.body.position, 2, .45)
+      }
+      if (piece.life > 0) return true
+      effects.spray(piece.body.position, 30, 1.1)
+      effects.burst(piece.body.position, this.facing, 55)
+      sound.play('kill')
+      piece.body.removeFromParent()
+      return false
+    })
+  }
+
+  /** Joints dim and redden as they weaken and flash on every hit; her core smoulders behind her shutters, then blazes. */
+  private shine(time: number, beat: number, delta: number) {
+    for (const leg of this.legs) for (const joint of leg.joints) {
+      if (!joint.core || joint.stage === 'gone') continue
+      joint.flash = Math.max(0, joint.flash - delta * 7)
+      joint.wake = Math.max(0, joint.wake - delta / wakeTime)
+      const { mesh, glow: halo, sprite, size } = joint.core
+      if (joint.stage === 'sealed') {
+        // Dark and cold: nothing to shoot here yet.
+        mesh.color.copy(sealedColor)
+        halo.opacity = 0
+        sprite.scale.setScalar(size)
+        joint.model.scale.setScalar(jointKinds[joint.place].radius / .96)
+        continue
+      }
+      // Live: bright and throbbing on the beat, reddening and guttering as it weakens.
+      const strength = joint.health / joint.max
+      const failing = strength < .34 ? .7 + .3 * Math.sin(time * 31 + joint.leg) : 1
+      mesh.color.lerpColors(coreWeak, coreFull, strength).multiplyScalar((.55 + .45 * strength) * failing).lerp(white, Math.max(joint.flash, joint.wake))
+      halo.color.copy(mesh.color)
+      halo.opacity = Math.min(1, .6 + .4 * strength * failing)
+      sprite.scale.setScalar(size * (1.3 + .35 * pulse(beat) + .5 * joint.flash + 3 * joint.wake))
+      joint.model.scale.setScalar(jointKinds[joint.place].radius / .96 * (1 + .12 * joint.flash + .25 * joint.wake))
+    }
+    const open = this.fight.stage === 'bare' ? 1 : this.fight.stage === 'opening' ? ease((time - this.fight.from) / (this.fight.until - this.fight.from)) : 0
+    const grinding = this.fight.stage === 'opening' ? .03 * Math.sin(time * 70) : 0
+    for (const shutter of this.shutters) shutter.rotation.y = Math.sign(shutter.position.x) * (shutterSwing * open + grinding)
+    if (!this.core) return
+    const { mesh, glow: halo, sprite, size } = this.core
+    const hurt = 1 - this.raider.vigor
+    const flash = this.raider.flash
+    const blaze = .3 + .7 * open
+    mesh.color.copy(coreFull).multiplyScalar(blaze * (1 + .25 * pulse(beat) * open)).lerp(white, flash)
+    halo.color.copy(mesh.color)
+    halo.opacity = Math.min(1, .25 + .75 * open)
+    // Bare, it throbs on the beat, and stutters as she nears death.
+    const stutter = open && hurt > .6 ? .2 * Math.sin(time * 40) : 0
+    sprite.scale.setScalar(size * (1 + open * (1.2 + .5 * pulse(beat) + stutter) + .4 * flash))
+  }
+
+  /**
+   * Calls a rake: rows through where you will be, lying the way her lead leg points, fired by the spiderlings
+   * nearest that leg. It lands on a beat at least `tell` beats away, later if the furthest spiderling needs longer.
+   */
+  private callRake(time: number, beat: number, whole: number, enemies: readonly Raider[], pilot: Flight) {
+    const rake = this.rake!
     const { beatLength } = this.kit
-    // A first guess at the landing, to place the net; corrected below once we know who fires.
-    let landBeat = whole + act.netTell
-    const center = pilot.position.clone().addScaledVector(pilot.velocity, netLead * (landBeat - beat) * beatLength)
-    const facing = this.scratch.subVectors(center, this.raider.position).normalize()
-    const across = new Vector3().crossVectors(facing, THREE.Object3D.DEFAULT_UP)
-    if (across.lengthSq() < .01) across.set(0, 0, 1)
-    across.normalize()
-    const over = new Vector3().crossVectors(across, facing)
-    const grow = 1 + netGrowth * (1 - this.raider.vigor)
-    const twist = this.netsCalled * 1.37
-    const points: THREE.Vector3[] = [center.clone()]
+    const crew = enemies.filter(enemy => enemy.species === 'spiderling' && enemy.settled && !enemy.arriving)
+    if (crew.length < rakeCrew) return
+    // The soonest the furthest of them could land a bolt on you, give or take a row's length.
+    let flight = 0
+    for (const drone of crew) flight = Math.max(flight, (drone.position.distanceTo(pilot.position) + rakeStep * rake.half) / boltSpeed)
+    const earliest = Math.max(whole + rake.tell, beat + (flight + warning) / beatLength)
+    // The lead leg is the one whose strike lands soonest after that: the rake lands with it.
+    let lead: { leg: number, strike: Strike } | null = null
+    for (let leg = 0; leg < legCount; leg++) {
+      if (!state.attached[leg]) continue
+      const strike = nextStrike(leg, earliest)
+      if (!strike || strike.lands > earliest + rakeWait) continue
+      if (!lead || strike.lands < lead.strike.lands) lead = { leg, strike }
+    }
+    let landBeat = lead ? lead.strike.lands : Math.ceil(earliest)
+    const center = pilot.position.clone().addScaledVector(pilot.velocity, rakeLead * (landBeat - beat) * beatLength)
+    const facing = new Vector3().subVectors(center, this.center).normalize()
+    const along = new Vector3()
+    if (lead) {
+      const { leg, strike } = lead
+      along.subVectors(strike.to, strike.from).transformDirection(hauler)
+      // The spiderlings riding that leg, nearest first.
+      crew.sort((a, b) => this.fromLeg(a.position, leg) - this.fromLeg(b.position, leg))
+    } else {
+      along.set(0, 1, 0).applyAxisAngle(new Vector3(1, 0, 0), this.rakesCalled * turn / 7).transformDirection(hauler)
+      crew.sort((a, b) => a.position.distanceToSquared(center) - b.position.distanceToSquared(center))
+    }
+    along.addScaledVector(facing, -along.dot(facing))
+    if (along.lengthSq() < 1e-4) along.crossVectors(facing, THREE.Object3D.DEFAULT_UP)
+    along.normalize()
+    const riders = crew.slice(0, rakeCrewMost)
+    const marks: THREE.Vector3[] = [center]
     const strands: [number, number][] = []
-    const at = (radius: number, angle: number) => center.clone().addScaledVector(across, radius * Math.cos(angle)).addScaledVector(over, radius * Math.sin(angle))
-    for (let spoke = 0; spoke < act.spokes; spoke++) {
-      const angle = twist + spoke * turn / act.spokes
-      let previous = 0
-      for (let radius = strandStep; radius <= act.reach * grow; radius += strandStep) {
-        points.push(at(radius, angle))
-        strands.push([previous, points.length - 1])
-        previous = points.length - 1
+    for (let row = 0; row < rake.rows; row++) {
+      const line = along.clone().applyAxisAngle(facing, row * Math.PI / rake.rows)
+      for (const side of [-1, 1]) {
+        let previous = 0
+        for (let step = 1; step <= rake.half; step++) {
+          marks.push(center.clone().addScaledVector(line, side * step * rakeStep))
+          strands.push([previous, marks.length - 1])
+          previous = marks.length - 1
+        }
       }
     }
-    for (const ring of act.rings) {
-      const radius = ring * grow
-      const count = Math.round(radius * turn / strandStep)
-      const first = points.length
-      for (let place = 0; place < count; place++) {
-        points.push(at(radius, twist + place * turn / count))
-        strands.push([first + place, first + (place + 1) % count])
-      }
-    }
-    // Each spiderling fires one unbroken stretch of the web.
-    const share = Math.ceil(points.length / crew.length)
-    const threads: Thread[] = points.map((_, index) => ({ stage: 'waiting', drone: crew[Math.floor(index / share)] }))
+    // Each spiderling fires one unbroken stretch of rows, the nearest to the leg first.
+    const share = Math.ceil(marks.length / riders.length)
+    const threads: Thread[] = marks.map((_, index) => ({ stage: 'waiting', drone: riders[Math.floor(index / share)] }))
     let longest = 0
-    points.forEach((point, index) => {
+    marks.forEach((point, index) => {
       const thread = threads[index]
       if (thread.stage === 'waiting') longest = Math.max(longest, point.distanceTo(thread.drone.position) / boltSpeed)
     })
-    landBeat = Math.max(landBeat, Math.ceil(beat + (longest + warning) / beatLength))
-    const geometry = new THREE.BufferGeometry().setFromPoints(points)
-    const ghost = new THREE.LineSegments(geometry, silkLine.clone())
+    // A rake never lands before its furthest bolt can, whatever the leg is doing.
+    if (beat + (longest + warning) / beatLength > landBeat) landBeat = Math.ceil(beat + (longest + warning) / beatLength)
+    const geometry = new THREE.BufferGeometry().setFromPoints(marks)
+    const ghost = new THREE.LineSegments(geometry, rakeLine.clone())
     ghost.frustumCulled = false
     this.kit.group.add(ghost)
-    const net: Net = { called: time, lands: this.timeOf(landBeat, beat, time), points, threads, strands, ghost }
-    this.rewire(net)
-    this.nets.push(net)
+    const called: Rake = { called: time, lands: time + (landBeat - beat) * beatLength, points: marks, threads, strands, ghost }
+    this.rewire(called)
+    this.rakes.push(called)
+    this.rakesCalled++
     this.kit.sound.play('lock')
-    // Silk to catch you just before it lands, if you are close enough to reach.
-    if (this.netsCalled++ % act.silkEvery === 0) {
-      const mouthAt = this.onBody(mouth, this.aim)
-      const range = mouthAt.distanceTo(pilot.position)
-      if (range < silkReach) {
-        const throwAt = Math.max(time + silkWindup * beatLength, net.lands - silkEarly * beatLength - range / silkSpeed)
-        this.spits.push({ at: throwAt, globs: act.globs })
-      }
-    }
   }
 
-  /** Redraws the faint web with only the strands whose both ends will still land. */
-  private rewire(net: Net) {
+  /** How far `point` is from leg `leg` as it stands now. */
+  private fromLeg(point: THREE.Vector3, leg: number) {
+    const at = points(this.legs[leg].pose)
+    let nearest = Infinity
+    for (let place = 0; place < Math.max(1, state.attached[leg]); place++) {
+      this.closest(at[place], at[place + 1], point, this.near)
+      nearest = Math.min(nearest, this.near.distanceToSquared(point))
+    }
+    return nearest
+  }
+
+  /** Redraws the faint line with only the stretches whose both ends will still land. */
+  private rewire(rake: Rake) {
     const index: number[] = []
-    for (const [from, to] of net.strands) {
-      if (net.threads[from].stage !== 'gone' && net.threads[to].stage !== 'gone') index.push(from, to)
+    for (const [from, to] of rake.strands) {
+      if (rake.threads[from].stage !== 'gone' && rake.threads[to].stage !== 'gone') index.push(from, to)
     }
-    net.ghost.geometry.setIndex(index)
+    rake.ghost.geometry.setIndex(index)
   }
 
-  private dropNet(net: Net) {
-    net.ghost.removeFromParent()
-    net.ghost.geometry.dispose()
-    net.ghost.material.dispose()
+  private dropRake(rake: Rake) {
+    rake.ghost.removeFromParent()
+    rake.ghost.geometry.dispose()
+    rake.ghost.material.dispose()
   }
 
-  private flyNets(time: number, beat: number) {
-    const { barrage, obstacles, sound, effects } = this.kit
+  private flyRakes(time: number, beat: number) {
+    const { barrage, obstacles, sound, effects, beatLength } = this.kit
     let fired = false
-    this.nets = this.nets.filter(net => {
+    this.rakes = this.rakes.filter(rake => {
       let torn = false
-      net.threads.forEach((thread, index) => {
-        if (thread.stage === 'waiting') {
-          const { drone } = thread
-          // A dead spiderling's stretch of web never comes.
-          if (!drone.health) {
-            net.threads[index] = { stage: 'gone' }
-            torn = true
-            return
-          }
-          const fireAt = net.lands - net.points[index].distanceTo(drone.position) / boltSpeed
-          if (time >= fireAt && !drone.arriving) {
-            net.threads[index] = { stage: 'flying', bolt: barrage.shoot(drone, net.points[index], obstacles) }
-            fired = true
-          } else if (fireAt - time < warning) drone.focus = Math.max(drone.focus, 1 - Math.max(0, fireAt - time) / warning)
+      rake.threads.forEach((thread, index) => {
+        if (thread.stage !== 'waiting') return
+        const { drone } = thread
+        // A dead spiderling's stretch never comes.
+        if (!drone.health) {
+          rake.threads[index] = { stage: 'gone' }
+          torn = true
+          return
         }
+        const fireAt = rake.lands - rake.points[index].distanceTo(drone.position) / boltSpeed
+        if (time >= fireAt && !drone.arriving) {
+          rake.threads[index] = { stage: 'flying', bolt: barrage.shoot(drone, rake.points[index], obstacles) }
+          fired = true
+        } else if (fireAt - time < warning) drone.focus = Math.max(drone.focus, 1 - Math.max(0, fireAt - time) / warning)
       })
-      if (torn) this.rewire(net)
-      // The faint web firms up as the net nears, throbbing on the beat, and flashes as it lands.
-      const { material } = net.ghost
-      if (time < net.lands) {
-        const ripe = (time - net.called) / (net.lands - net.called)
-        const last = net.lands - time < this.kit.beatLength ? .25 * Math.sin(time * 40) : 0
-        material.opacity = Math.min(1, .1 + .45 * ripe * ripe + .15 * pulse(beat) * ripe + last)
+      if (torn) this.rewire(rake)
+      // The faint line firms up as the rake nears, throbbing on the beat, and flashes as it lands.
+      const { material } = rake.ghost
+      if (time < rake.lands) {
+        const ripe = (time - rake.called) / (rake.lands - rake.called)
+        const last = rake.lands - time < beatLength ? .25 * Math.sin(time * 40) : 0
+        material.opacity = Math.min(1, .12 + .45 * ripe * ripe + .15 * pulse(beat) * ripe + last)
         return true
       }
-      material.opacity = .9 * Math.max(0, 1 - (time - net.lands) / ghostFade)
-      if (time < net.lands + netAfter) return true
-      // Well past you now: the strands snap.
+      material.opacity = .9 * Math.max(0, 1 - (time - rake.lands) / ghostFade)
+      if (time < rake.lands + rakeAfter) return true
+      // Well past you now: the rows snap.
       const snapping = new Set<THREE.Object3D>()
-      for (const thread of net.threads) if (thread.stage === 'flying') snapping.add(thread.bolt)
+      for (const thread of rake.threads) if (thread.stage === 'flying') snapping.add(thread.bolt)
       for (const at of barrage.erase(snapping)) effects.spray(at, 2, .35)
-      this.dropNet(net)
+      this.dropRake(rake)
       return false
     })
     if (fired) sound.play('volley')
   }
 
-  private flySilk(time: number, pilot: Flight) {
-    const { beatLength, snares, sound } = this.kit
-    const from = this.onBody(mouth, this.scratch)
-    let charge = 0
-    this.spits = this.spits.filter(spit => {
-      if (time < spit.at) {
-        charge = Math.max(charge, 1 - (spit.at - time) / (silkWindup * beatLength))
-        return true
-      }
-      if (pilot.lives > 0) {
-        // Aimed where you will meet it if you hold your course, with the rest of the fan in a ring around that.
-        const toPilot = this.aim.subVectors(pilot.position, from)
-        const closing = silkSpeed ** 2 - pilot.velocity.lengthSq()
-        const along = toPilot.dot(pilot.velocity)
-        const meet = closing > 1 ? (along + Math.sqrt(along ** 2 + closing * toPilot.lengthSq())) / closing : 0
-        const heading = toPilot.addScaledVector(pilot.velocity, Math.min(meet, silkReach / silkSpeed)).normalize()
-        const side = new Vector3().crossVectors(heading, THREE.Object3D.DEFAULT_UP).normalize()
-        const life = silkReach / silkSpeed
-        snares.fling(this.raider, from, heading, silkSpeed, life)
-        for (let glob = 1; glob < spit.globs; glob++) {
-          const around = (glob - 1) * turn / (spit.globs - 1)
-          const axis = side.clone().applyAxisAngle(heading, around)
-          snares.fling(this.raider, from, heading.clone().applyAxisAngle(axis, silkFan), silkSpeed, life)
-        }
-        sound.play('snare')
-      }
-      return false
-    })
-    // Her mouth swells green and flickers as she gathers silk.
-    this.mouthGlow.position.copy(from)
-    this.mouthGlow.material.opacity = Math.min(1, charge * 1.3)
-    this.mouthGlow.scale.setScalar((20 + 90 * charge) * (1 + .2 * charge * Math.sin(time * 30)))
-    // Her eyes burn while a net is coming.
-    let calling = 0
-    for (const net of this.nets) if (time < net.lands) calling = Math.max(calling, (time - net.called) / (net.lands - net.called))
-    this.eyes.forEach((sprite, index) => {
-      this.onBody(matriarchEyes[index], sprite.position)
-      sprite.material.opacity = Math.min(1, calling * 1.2)
-      sprite.scale.setScalar(10 + 26 * calling)
-    })
-  }
+  /** Her spiderlings' bolts are shot down by the fight itself; she has nothing else to burst. */
+  shootDown() { return null }
 
-  /** Her spinneret glows amber, then sacs leave one per beat. */
-  private callEggs(time: number, beat: number, whole: number) {
-    const act = this.act
-    const count = Math.round(act.eggs + (1 - this.raider.vigor))
-    for (let egg = 0; egg < count; egg++) this.layings.push(this.timeOf(whole + eggWindup + egg, beat, time))
-    this.kit.sound.play('coil')
-  }
-
-  private flySacs(time: number, beat: number, delta: number, pilot: Flight) {
-    const { group, beatLength, effects, sound, obstacles } = this.kit
-    const from = this.spinneretAt(this.scratch)
-    let charge = 0
-    this.layings = this.layings.filter(at => {
-      if (time < at) {
-        charge = Math.max(charge, 1 - (at - time) / (eggWindup * beatLength))
-        return true
-      }
-      // Out into the arena toward you, spread wide so they settle among the dance.
-      const mesh = eggSac.clone()
-      mesh.scale.setScalar(eggSize)
-      mesh.position.copy(from)
-      group.add(mesh)
-      const direction = new Vector3(1, (Math.random() - .5) * 1.4, (Math.random() - .5) * 1.4).normalize().transformDirection(hauler)
-      this.sacs.push({ mesh, velocity: direction.multiplyScalar(eggSpeed), hatches: Math.floor(beat) + this.act.ripen, laid: beat })
-      sound.play('pod')
-      return false
-    })
-    this.wombGlow.position.copy(from)
-    this.wombGlow.material.opacity = Math.min(1, charge * 1.3)
-    this.wombGlow.scale.setScalar(18 + 70 * charge)
-    for (let index = this.sacs.length - 1; index >= 0; index--) {
-      const sac = this.sacs[index]
-      const { mesh, velocity } = sac
-      const step = velocity.length() * delta
-      if (step > .01 && obstacles.distance(mesh.position, this.aim.copy(velocity).normalize(), step) < step) velocity.setScalar(0)
-      mesh.position.addScaledVector(velocity, delta)
-      velocity.multiplyScalar(Math.exp(-eggDrag * delta))
-      // It swells on every beat, harder as it ripens, and shivers through its last beat.
-      const ripe = Math.min(1, (beat - sac.laid) / (sac.hatches - sac.laid))
-      const shiver = sac.hatches - beat < 1 ? .08 * Math.sin(time * 50) : 0
-      mesh.scale.setScalar(eggSize * (1 + ripe * .35 * pulse(beat) + ripe * .25 + shiver))
-      mesh.rotation.y += delta * .6
-      // Drilling straight through one pops it.
-      if (pilot.drilling && mesh.position.distanceTo(pilot.position) < eggBurst + 2.3) {
-        this.pop(index)
-        continue
-      }
-      if (beat < sac.hatches) continue
-      // Ripe, it hatches the moment the dance has room for even one, and keeps shivering until then.
-      let born = 0
-      for (; born < this.act.brood; born++) {
-        const at = mesh.position.clone().add(this.aim.randomDirection().multiplyScalar(eggSize * .6))
-        if (!this.kit.hatch(at)) break
-      }
-      if (!born) continue
-      effects.spray(mesh.position, 26, .8)
-      sound.play('lunge')
-      mesh.removeFromParent()
-      this.sacs.splice(index, 1)
-    }
-  }
-
-  private pop(index: number) {
-    const [{ mesh }] = this.sacs.splice(index, 1)
-    this.kit.effects.spray(mesh.position, 20, .75)
-    this.kit.sound.play('kill')
-    mesh.removeFromParent()
-  }
-
-  shootDown(path: THREE.Ray, reach: number, pad: number) {
-    let nearest = -1, distance = reach
-    this.sacs.forEach(({ mesh }, index) => {
-      this.sphere.set(mesh.position, eggBurst + pad)
-      if (!path.intersectSphere(this.sphere, this.touch)) return
-      const along = path.origin.distanceTo(this.touch)
-      if (along > distance) return
-      distance = along
-      nearest = index
-    })
-    if (nearest < 0) return null
-    this.pop(nearest)
-    return distance
-  }
-
-  /** A slam pops sacs within its hurt radius and tears every net strand due to land within its clearing radius, even ones still on their way. */
-  shock({ center, hurt, clear }: Shock) {
-    for (let index = this.sacs.length - 1; index >= 0; index--) {
-      if (this.sacs[index].mesh.position.distanceTo(center) <= hurt) this.pop(index)
-    }
+  /** A slam tears out every point of a rake due to land, or flying, within its clearing radius. Her joints are rattled by the fight itself. */
+  shock({ center, clear }: Shock) {
     const { barrage, effects } = this.kit
-    for (const net of this.nets) {
+    for (const rake of this.rakes) {
       const erasing = new Set<THREE.Object3D>()
       let torn = false
-      net.threads.forEach((thread, index) => {
+      rake.threads.forEach((thread, index) => {
         if (thread.stage === 'gone') return
-        // Torn if it was due to land inside the clearing, or was flying through it (the fight already erased those).
-        const inside = net.points[index].distanceTo(center) <= clear || (thread.stage === 'flying' && thread.bolt.position.distanceTo(center) <= clear)
+        const inside = rake.points[index].distanceTo(center) <= clear || (thread.stage === 'flying' && thread.bolt.position.distanceTo(center) <= clear)
         if (!inside) return
         if (thread.stage === 'flying') erasing.add(thread.bolt)
-        net.threads[index] = { stage: 'gone' }
+        rake.threads[index] = { stage: 'gone' }
         torn = true
       })
       for (const at of barrage.erase(erasing)) effects.spray(at, 3, .6)
-      if (torn) this.rewire(net)
+      if (torn) this.rewire(rake)
     }
   }
 
+  /** She has fallen: her body stays in its socket for the blasts that finish her. */
   fall() {
-    for (let index = this.sacs.length - 1; index >= 0; index--) this.pop(index)
-    this.dispose()
+    for (const rake of this.rakes) this.dropRake(rake)
+    this.rakes = []
+    // The fight has already taken her out of the swarm; her body goes back up for its last moments.
+    this.kit.group.add(this.raider.body)
+    this.death = { stage: 'dying', from: this.lastTime ?? 0, blasts: 0 }
+  }
+
+  /** Blasts ripple across her face and her core swells white, then she goes in one burst bigger than anything before. */
+  aftermath(time: number, pilot: Flight) {
+    const delta = this.lastTime === null ? 0 : Math.min(.1, Math.max(0, time - this.lastTime))
+    this.lastTime = time
+    this.facing.copy(pilot.camera.quaternion)
+    this.tumble(delta)
+    const { death } = this
+    if (death.stage !== 'dying') {
+      if (this.debris.length) return true
+      this.dispose()
+      return false
+    }
+    const { effects, sound } = this.kit
+    const since = time - death.from
+    const body = this.raider.body
+    const final = since >= deathFinal
+    if (!final) {
+      // She shudders harder and her core swells toward white.
+      body.position.copy(this.center).add(this.scratch.randomDirection().multiplyScalar(8 * since / deathFinal))
+      if (this.core) {
+        this.core.mesh.color.copy(coreFull).lerp(white, since / deathFinal)
+        this.core.sprite.scale.setScalar(this.core.size * (2.5 + 4 * since / deathFinal))
+      }
+      while (death.blasts < deathBlasts && since >= .1 + death.blasts * deathEvery) {
+        const angle = death.blasts * 2.4
+        const at = new Vector3(110, 150 * Math.cos(angle) * (.4 + .6 * Math.random()), 150 * Math.sin(angle) * (.4 + .6 * Math.random())).applyMatrix4(hauler)
+        effects.burst(at, this.facing, 70 + 12 * death.blasts)
+        effects.spray(at, 30, 1.2)
+        if (death.blasts % 2 === 0) sound.play('kill')
+        death.blasts++
+      }
+      return true
+    }
+    // The last and biggest: no hitch, all light and sound.
+    const at = this.coreAt(new Vector3())
+    effects.burst(at, this.facing, deathFinalBurst)
+    effects.burst(at, this.facing, deathFinalBurst * .45)
+    effects.spray(at, 140, 2.4)
+    sound.play('slam')
+    sound.play('roar')
+    pilot.impact(2.4)
+    for (const shutter of [...this.shutters]) {
+      const pivot = new THREE.Group()
+      shutter.getWorldPosition(pivot.position)
+      this.kit.group.add(pivot)
+      pivot.attach(shutter)
+      const velocity = pivot.position.clone().sub(this.center).setLength(260).add(new Vector3(1, 0, 0).transformDirection(hauler).multiplyScalar(140))
+      this.debris.push({ body: pivot, velocity, axis: new Vector3().randomDirection(), spin: 5, life: 1.6, spark: 0 })
+    }
+    body.removeFromParent()
+    this.death = { stage: 'done' }
+    return true
   }
 
   dispose() {
-    for (const net of this.nets) this.dropNet(net)
-    this.nets = []
-    for (const { mesh } of this.sacs) mesh.removeFromParent()
-    this.sacs = []
-    this.spits = []
-    this.layings = []
-    for (const sprite of [...this.eyes, this.mouthGlow, this.wombGlow]) {
-      sprite.removeFromParent()
-      sprite.material.dispose()
+    for (const rake of this.rakes) this.dropRake(rake)
+    this.rakes = []
+    for (const piece of this.debris) piece.body.removeFromParent()
+    this.debris = []
+    for (const leg of this.legs) {
+      for (const part of leg.segments) part.removeFromParent()
+      for (const joint of leg.joints) joint.model.removeFromParent()
+      leg.tell.removeFromParent()
+      leg.tell.material.dispose()
+      leg.heat.dispose()
     }
+    this.live = []
+    this.raider.body.removeFromParent()
     this.raider.station = null
+    resetLimbs()
   }
 }
