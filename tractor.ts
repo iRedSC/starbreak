@@ -84,6 +84,8 @@ type Rig = {
   mark: THREE.Sprite
   /** When the open beam's hum should next sound. */
   hum: number
+  /** The way the captor faces while its beam is in use: down the beam. */
+  gaze: THREE.Vector3
 }
 
 /** Runs every captor's laser sweep, warning, and tractor pull. A ship it catches is handed to Captives. */
@@ -102,7 +104,7 @@ export class Tractor {
     ray.visible = tube.visible = false
     const mark = glow(this.group, 0xff3b6b, 12, [0, 0, 0])
     this.group.add(ray, tube)
-    const rig: Rig = { beam: { stage: 'resting', until: time + firstAim }, tone, ray, tube, mark, hum: 0 }
+    const rig: Rig = { beam: { stage: 'resting', until: time + firstAim }, tone, ray, tube, mark, hum: 0, gaze: new Vector3() }
     this.rigs.set(enemy, rig)
     return rig
   }
@@ -163,10 +165,13 @@ export class Tractor {
       if (beam.stage === 'resting' || beam.stage === 'holding') {
         rig.ray.visible = rig.tube.visible = rig.mark.visible = false
         enemy.focus = 0
+        enemy.heading = null
         rig.beam = beam
         continue
       }
       const direction = this.aim.subVectors(beam.spot, origin).normalize()
+      // While its beam is in use it faces down the beam, wherever that points, not at you.
+      enemy.heading = rig.gaze.copy(direction)
       const length = obstacles.distance(origin, direction, reach)
       if (beam.stage === 'pulling') {
         const along = this.offset.subVectors(pilot.position, origin).dot(direction)
@@ -178,6 +183,7 @@ export class Tractor {
           rig.ray.visible = false
           rig.tube.visible = rig.mark.visible = false
           enemy.focus = 0
+          enemy.heading = null
           continue
         }
       }

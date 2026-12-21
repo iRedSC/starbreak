@@ -6,17 +6,17 @@ import type { Raider } from './swarm'
 import type { Sound } from './sound'
 
 const firstLunge = 2
-const coilTime = 1
+/** How long it holds its lock before dashing. The line does not move in that time, which is your chance to get off it. */
+const coilTime = .75
 const spentTime = 2.4
 const restTime = 2.2
-const lostSightRest = 1
-/** Faster than a boost (165 m/s) but just under your drill (220): you step out of its line, you do not outrun it. */
-export const lungeSpeed = 215
-/** It only lunges from inside this range, and overshoots your position by `overshoot`. */
+/** Far faster than anything you can do: you cannot outrun the dash, only be off its line when it comes. */
+export const lungeSpeed = 640
+/** It only locks from inside this range, and dashes this far past where you were. */
 const reach = 330
-const overshoot = 90
-/** How much of your current motion the lunge anticipates. Under 1, so a change of course always beats it. */
-const lead = .6
+const overshoot = 120
+/** How far ahead of you it aims when it locks, in seconds of your current motion. */
+const lead = .3
 const strike = 3
 /** A dash leaves a trail of light along its line. It lingers this long, fading, and costs a life to touch. */
 const trailLife = 3.5
@@ -30,16 +30,16 @@ type Trail = { beam: SoftBeam, from: Vector3, to: Vector3, owner: Raider | null,
 /** Everything a mantis can be doing. Each stage carries only what is true during it. */
 export type Hunt =
   | { stage: 'stalking', until: number }
-  /** The warning: it holds still with its arms flung wide. */
-  | { stage: 'coiling', until: number }
-  /** Committed to a straight line; `charge` is its velocity. */
+  /** Locked: it has picked its line and holds still facing along it, arms flung wide. `charge` is the dash's velocity and `span` its length; neither changes again. */
+  | { stage: 'coiling', charge: Vector3, span: number, until: number }
+  /** Dashing along the line it locked. */
   | { stage: 'lunging', charge: Vector3, until: number }
   /** The lunge is over, hit or miss, and it is slow to recover: your opening. */
   | { stage: 'spent', until: number }
 
 export type HuntSignal = {
   time: number
-  /** The charge it would launch right now, or null when it cannot see you or you are out of range. */
+  /** The dash it would lock right now, or null when it cannot see you or you are out of range. */
   line: Vector3 | null
   range: number
   /** It ran into something solid, or into you. */
@@ -50,10 +50,10 @@ export type HuntSignal = {
 export function hunt(state: Hunt, { time, line, range, stopped }: HuntSignal): Hunt {
   switch (state.stage) {
     case 'stalking':
-      return time >= state.until && line ? { stage: 'coiling', until: time + coilTime } : state
+      return time >= state.until && line ? { stage: 'coiling', charge: line.clone(), span: range + overshoot, until: time + coilTime } : state
     case 'coiling':
-      if (!line) return { stage: 'stalking', until: time + lostSightRest }
-      return time >= state.until ? { stage: 'lunging', charge: line.clone(), until: time + (range + overshoot) / lungeSpeed } : state
+      // Once locked it is committed: it dashes down that line whether or not you are still on it.
+      return time >= state.until ? { stage: 'lunging', charge: state.charge, until: time + state.span / lungeSpeed } : state
     case 'lunging':
       return time >= state.until || stopped ? { stage: 'spent', until: time + spentTime } : state
     case 'spent':
@@ -140,9 +140,9 @@ export class Lunges {
       const toPilot = this.line.subVectors(pilot.position, enemy.position)
       const range = toPilot.length()
       const visible = pilot.lives > 0 && range < reach && obstacles.distance(enemy.position, toPilot.normalize(), range) >= range - 2
-      // The line it would charge along: at where you will be if you keep going, most of the way.
+      // The line it would lock: through a point a little ahead of you.
       const line = visible
-        ? toPilot.multiplyScalar(range).addScaledVector(pilot.velocity, lead * range / lungeSpeed).setLength(lungeSpeed)
+        ? toPilot.multiplyScalar(range).addScaledVector(pilot.velocity, lead).setLength(lungeSpeed)
         : null
       const touching = before.stage === 'lunging' && range < enemy.radius * .6 + strike
       if (touching) pilot.damage()
@@ -158,14 +158,16 @@ export class Lunges {
         // The dash is over: its trail stops growing and starts to fade.
         if (before.stage === 'lunging') for (const trail of this.trails) if (trail.owner === enemy) trail.owner = null
       }
-      // The lock: while it coils, a line shows where the dash will go, sharpening as the moment nears.
+      // The lock: a fixed line shows where the dash will go, sharpening as the moment nears.
       const lock = this.lockFor(enemy)
-      lock.visible = state.stage === 'coiling' && line !== null
-      if (state.stage === 'coiling' && line) {
+      lock.visible = state.stage === 'coiling'
+      if (state.stage === 'coiling') {
         const charge = 1 - (state.until - time) / coilTime
-        this.end.copy(enemy.position).addScaledVector(line, (range + overshoot) / lungeSpeed)
+        this.end.copy(enemy.position).addScaledVector(state.charge, state.span / lungeSpeed)
         lock.shine(enemy.position, this.end, .5 + charge, .25 + charge, 0, time)
       }
+      // From the lock until the dash ends it faces down its line, not at you.
+      enemy.heading = state.stage === 'coiling' || state.stage === 'lunging' ? state.charge : null
       this.hunts.set(enemy, state)
       enemy.dash = state.stage === 'lunging' ? state.charge : null
       enemy.focus = state.stage === 'coiling' ? 1 - (state.until - time) / coilTime : state.stage === 'lunging' ? 1 : 0

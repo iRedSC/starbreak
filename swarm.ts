@@ -231,6 +231,8 @@ export class Raider {
   focus = 0
   /** A committed straight-line charge, set from outside (a mantis lunge). While set, it overrides all steering. */
   dash: Vector3 | null = null
+  /** A direction it must face, set from outside, in place of facing you: a mantis down its dash line, a captor down its beam. */
+  heading: Vector3 | null = null
   /** Whether it ran into something solid on its last move. */
   bumped = false
   private shedDelay = 0
@@ -285,12 +287,16 @@ export class Raider {
     // It always tries to face you, but has to turn to do it: small bugs whip around, big ones swing slowly.
     // While moving fast it also leans a little into where it is going.
     const speed = this.velocity.length()
-    gaze.subVectors(eye, this.position).normalize()
-    if (speed > 40) gaze.addScaledVector(this.velocity, Math.min(.35, speed / 500) / speed).normalize()
+    if (this.heading) gaze.copy(this.heading).normalize()
+    else {
+      gaze.subVectors(eye, this.position).normalize()
+      if (speed > 40) gaze.addScaledVector(this.velocity, Math.min(.35, speed / 500) / speed).normalize()
+    }
     wanted.setFromRotationMatrix(look.lookAt(gaze, origin, upright))
     const elapsed = this.posedAt === null ? Infinity : MathUtils.clamp(time - this.posedAt, 0, .1)
     this.posedAt = time
-    this.facing.slerp(wanted, 1 - Math.exp(-agility[this.species] * elapsed))
+    // Turning onto a locked line is done with purpose: twice as fast.
+    this.facing.slerp(wanted, 1 - Math.exp(-agility[this.species] * (this.heading ? 2 : 1) * elapsed))
     this.body.quaternion.copy(this.facing)
     const bank = this.bank * (1 - .5 * charging)
     this.body.rotateX(this.pitch)
