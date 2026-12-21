@@ -32,36 +32,61 @@ export type SoundEvent =
 type Graph = {
   context: AudioContext;
   master: GainNode;
+  effects: GainNode;
   noise: AudioBuffer;
   engineTone: OscillatorNode;
+  engineDrive: OscillatorNode;
   engineFilter: BiquadFilterNode;
   engineGain: GainNode;
   music: HTMLAudioElement;
 };
 
-type Shape = {
-  from: number;
-  to: number;
-  start: number;
-  length: number;
-  peak: number;
+type Beam = {
+  release: number;
+  gain: AudioParam;
+  sources: AudioScheduledSourceNode[];
 };
 
-const ATTACK = 0.004;
-const TAIL = 0.02;
-const MIN_LEVEL = 0.0001;
 const ENGINE_SMOOTHING = 0.05;
 const NOISE_SECONDS = 2;
 const MUSIC_LEVEL = 0.35;
-const VARIATION = 0.1;
-const DRILL_PULSES = 8;
-const DRILL_PULSE_GAP = 0.05;
 const KILL_WINDOW = 0.5;
+const MIN_GAP: Partial<Record<SoundEvent, number>> = {
+  hit: 0.025, kill: 0.015, shoot: 0.035, heavy: 0.055, skim: 0.08, rebound: 0.07,
+  volley: 0.045, pod: 0.08, slam: 0.12, roar: 0.35, drill: 0.18,
+};
 
 function ignoreRejection(): void {}
 
-function variation(): number {
-  return 1 - VARIATION + Math.random() * VARIATION * 2;
+function variation(amount = 0.1): number {
+  return 1 + (Math.random() * 2 - 1) * amount;
+}
+
+function effectsBus(context: AudioContext, master: GainNode): GainNode {
+  const effects = context.createGain();
+  const compressor = context.createDynamicsCompressor();
+  compressor.threshold.value = -13;
+  compressor.knee.value = 9;
+  compressor.ratio.value = 3;
+  compressor.attack.value = 0.006;
+  compressor.release.value = 0.12;
+  const ceiling = context.createWaveShaper();
+  ceiling.curve = Float32Array.from({ length: 2049 }, (_, index) =>
+    0.61 * Math.tanh((index / 1024 - 1) / 0.61),
+  );
+  effects.connect(compressor).connect(ceiling).connect(master);
+
+  const room = context.createDelay(0.1);
+  room.delayTime.value = 0.043;
+  const damping = context.createBiquadFilter();
+  damping.type = 'bandpass';
+  damping.frequency.value = 1050;
+  damping.Q.value = 0.48;
+  const reflection = context.createGain();
+  reflection.gain.value = 0.16;
+  effects.connect(room).connect(damping).connect(reflection).connect(compressor);
+  reflection.connect(room);
+  return effects;
 }
 
 function build(muted: boolean, track: string): Graph {
@@ -69,6 +94,7 @@ function build(muted: boolean, track: string): Graph {
   const master = context.createGain();
   master.gain.value = muted ? 0 : 1;
   master.connect(context.destination);
+  const effects = effectsBus(context, master);
 
   const noise = context.createBuffer(1, NOISE_SECONDS * context.sampleRate, context.sampleRate);
   const data = noise.getChannelData(0);
@@ -76,7 +102,10 @@ function build(muted: boolean, track: string): Graph {
 
   const engineTone = context.createOscillator();
   engineTone.type = 'triangle';
-  engineTone.frequency.value = 34;
+  const engineDrive = context.createOscillator();
+  engineDrive.type = 'sawtooth';
+  const driveGain = context.createGain();
+  driveGain.gain.value = 0.32;
   const engineRumble = context.createBufferSource();
   engineRumble.buffer = noise;
   engineRumble.loop = true;
@@ -87,9 +116,13 @@ function build(muted: boolean, track: string): Graph {
   const engineGain = context.createGain();
   engineGain.gain.value = 0;
   engineTone.connect(engineFilter);
+  engineDrive.connect(driveGain).connect(engineFilter);
   engineRumble.connect(engineFilter);
-  engineFilter.connect(engineGain).connect(master);
+  engineFilter.connect(engineGain).connect(effects);
+  engineTone.frequency.value = 35;
+  engineDrive.frequency.value = 71;
   engineTone.start();
+  engineDrive.start();
   engineRumble.start();
 
   const music = new Audio(track);
@@ -99,42 +132,128 @@ function build(muted: boolean, track: string): Graph {
   musicGain.gain.value = MUSIC_LEVEL;
   context.createMediaElementSource(music).connect(musicGain).connect(master);
 
-  return { context, master, noise, engineTone, engineFilter, engineGain, music };
+  return { context, master, effects, noise, engineTone, engineDrive, engineFilter, engineGain, music };
 }
 
-function envelope(param: AudioParam, start: number, length: number, peak: number): void {
-  param.setValueAtTime(MIN_LEVEL, start);
-  param.exponentialRampToValueAtTime(peak, start + ATTACK);
-  param.exponentialRampToValueAtTime(MIN_LEVEL, start + length);
+type Envelope = { delay?: number; attack?: number; sweep?: number; flutter?: number };
+
+function voice(graph: Graph, now: number, level: number) {
+  const { context, effects, noise } = graph;
+
+  function layer(source: AudioScheduledSourceNode, output: AudioNode, frequency: AudioParam,
+    from: number, to: number, duration: number, peak: number, options: Envelope) {
+    const { delay = 0, attack = 0.002, sweep = duration, flutter } = options;
+    const start = now + delay;
+    const end = start + duration;
+    const amp = context.createGain();
+    frequency.setValueAtTime(from, start);
+    frequency.exponentialRampToValueAtTime(to, start + sweep);
+    amp.gain.setValueAtTime(0, start);
+    amp.gain.linearRampToValueAtTime(peak * level, start + attack);
+    amp.gain.exponentialRampToValueAtTime(peak * level * 0.025, end - 0.005);
+    amp.gain.linearRampToValueAtTime(0, end);
+    if (flutter) {
+      const rotor = context.createOscillator();
+      const depth = context.createGain();
+      rotor.frequency.setValueAtTime(flutter, start);
+      rotor.frequency.linearRampToValueAtTime(flutter * 1.65, end);
+      depth.gain.value = 0.68;
+      const pulse = context.createGain();
+      rotor.connect(depth).connect(pulse.gain);
+      output.connect(pulse).connect(amp);
+      rotor.start(start);
+      rotor.stop(end);
+    } else {
+      output.connect(amp);
+    }
+    amp.connect(effects);
+    if (source instanceof AudioBufferSourceNode) source.start(start, Math.random() * (NOISE_SECONDS - duration));
+    else source.start(start);
+    source.stop(end);
+  }
+
+  function tone(from: number, to: number, duration: number, peak: number,
+    options: Envelope & { type?: 'sine' | 'triangle'; fm?: number } = {}) {
+    const carrier = context.createOscillator();
+    carrier.type = options.type ?? 'triangle';
+    if (options.fm) {
+      const modulator = context.createOscillator();
+      const depth = context.createGain();
+      const start = now + (options.delay ?? 0);
+      modulator.frequency.value = options.fm;
+      depth.gain.setValueAtTime(from * 1.3, start);
+      depth.gain.exponentialRampToValueAtTime(to * 0.18, start + duration);
+      modulator.connect(depth).connect(carrier.frequency);
+      modulator.start(start);
+      modulator.stop(start + duration);
+    }
+    layer(carrier, carrier, carrier.frequency, from, to, duration, peak, options);
+  }
+
+  function burst(from: number, to: number, duration: number, peak: number,
+    options: Envelope & { resonance?: number } = {}) {
+    const source = context.createBufferSource();
+    source.buffer = noise;
+    const filter = context.createBiquadFilter();
+    filter.type = options.resonance ? 'bandpass' : 'lowpass';
+    filter.Q.value = options.resonance ?? 0.7;
+    source.connect(filter);
+    const pitch = variation(0.13);
+    layer(source, filter, filter.frequency, from * pitch, to * pitch, duration, peak, options);
+  }
+
+  return { tone, burst };
 }
 
-function thump(graph: Graph, shape: Shape): void {
-  const oscillator = graph.context.createOscillator();
-  const amp = graph.context.createGain();
-  oscillator.type = 'sine';
-  oscillator.frequency.setValueAtTime(shape.from, shape.start);
-  oscillator.frequency.exponentialRampToValueAtTime(shape.to, shape.start + shape.length);
-  envelope(amp.gain, shape.start, shape.length, shape.peak);
-  oscillator.connect(amp).connect(graph.master);
-  oscillator.start(shape.start);
-  oscillator.stop(shape.start + shape.length + TAIL);
-}
-
-function grit(graph: Graph, shape: Shape, type: BiquadFilterType, quality: number): void {
-  const source = graph.context.createBufferSource();
-  const filter = graph.context.createBiquadFilter();
-  const amp = graph.context.createGain();
-  source.buffer = graph.noise;
-  filter.type = type;
-  filter.Q.value = quality;
-  filter.frequency.setValueAtTime(shape.from, shape.start);
-  filter.frequency.exponentialRampToValueAtTime(shape.to, shape.start + shape.length);
-  envelope(amp.gain, shape.start, shape.length, shape.peak);
-  source.connect(filter).connect(amp).connect(graph.master);
-  source.start(shape.start, Math.random() * (NOISE_SECONDS - shape.length), shape.length);
+function sustain(graph: Graph, previous: Beam | undefined, laser: boolean): Beam {
+  const { context, effects, noise } = graph;
+  const now = context.currentTime;
+  const release = now + (laser ? 0.21 : 1.08);
+  const fade = laser ? 0.024 : 0.065;
+  let beam = previous;
+  if (!beam || now >= beam.release) {
+    const amp = context.createGain();
+    amp.gain.setValueAtTime(0, now);
+    amp.gain.linearRampToValueAtTime(1, now + (laser ? 0.018 : 0.12));
+    amp.connect(effects);
+    const sources: AudioScheduledSourceNode[] = [];
+    for (const pitch of laser ? [94, 142] : [59, 61.5]) {
+      const hum = context.createOscillator();
+      hum.type = 'triangle';
+      hum.frequency.value = pitch;
+      const volume = context.createGain();
+      volume.gain.value = laser ? 0.033 : 0.052;
+      hum.connect(volume).connect(amp);
+      hum.start(now);
+      sources.push(hum);
+    }
+    const hiss = context.createBufferSource();
+    hiss.buffer = noise;
+    hiss.loop = true;
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = laser ? 2140 : 420;
+    filter.Q.value = laser ? 1.9 : 3;
+    const volume = context.createGain();
+    volume.gain.value = laser ? 0.07 : 0.18;
+    hiss.connect(filter).connect(volume).connect(amp);
+    hiss.start(now);
+    sources.push(hiss);
+    beam = { sources, gain: amp.gain, release };
+    const active = beam;
+    hiss.onended = () => { active.sources.length = 0; amp.disconnect(); };
+  } else {
+    beam.gain.cancelScheduledValues(beam.release);
+    beam.release = release;
+  }
+  beam.gain.setTargetAtTime(0, release, fade);
+  for (const source of beam.sources) source.stop(release + fade * 6);
+  return beam;
 }
 
 export class Sound {
+  private beams: Partial<Record<'laser' | 'tractor', Beam>> = {};
+  private lastPlayed: Partial<Record<SoundEvent, number>> = {};
   private graph: Graph | null = null;
   private muted = false;
   private source = '';
@@ -190,168 +309,167 @@ export class Sound {
 
   engine(speedFraction: number, boosting: boolean, drifting: boolean): void {
     if (!this.graph) return;
-    const { context, engineTone, engineFilter, engineGain } = this.graph;
+    const { context, engineTone, engineDrive, engineFilter, engineGain } = this.graph;
     const speed = Math.min(1, Math.max(0, speedFraction || 0));
     const now = context.currentTime;
-    engineTone.frequency.setTargetAtTime(34 + speed * 26 + (boosting ? 10 : 0), now, ENGINE_SMOOTHING);
-    engineFilter.frequency.setTargetAtTime(130 + speed * 240 + (drifting ? 160 : 0), now, ENGINE_SMOOTHING);
-    engineGain.gain.setTargetAtTime(speed * 0.06 + (boosting ? 0.03 : 0), now, ENGINE_SMOOTHING);
+    const rpm = 35 + speed * 29 + (boosting ? 12 : 0);
+    engineTone.frequency.setTargetAtTime(rpm, now, ENGINE_SMOOTHING);
+    engineDrive.frequency.setTargetAtTime(rpm * 2.025, now, 0.09);
+    engineFilter.frequency.setTargetAtTime(130 + speed * 260 + (drifting ? 190 : 0) + (boosting ? 330 : 0), now, ENGINE_SMOOTHING);
+    engineGain.gain.setTargetAtTime(speed * 0.044 + (boosting ? 0.03 : 0), now, ENGINE_SMOOTHING);
   }
 
   play(event: SoundEvent): void {
     if (!this.graph) return;
     const graph = this.graph;
     const now = graph.context.currentTime;
-    const roll = variation();
+    if (now - (this.lastPlayed[event] ?? -Infinity) < (MIN_GAP[event] ?? 0.012)) return;
+    this.lastPlayed[event] = now;
+    if (event === 'laser' || event === 'tractor') {
+      this.beams[event] = sustain(graph, this.beams[event], event === 'laser');
+      return;
+    }
+    const pitch = variation(0.07);
+    const { tone, burst } = voice(graph, now, variation(0.08) * (event === 'kill' ? this.killScale(now) : 1));
     switch (event) {
       case 'shoot':
-        thump(graph, { from: 150 * roll, to: 55 * roll, start: now, length: 0.09, peak: 0.14 * roll });
-        thump(graph, { from: 90 * roll, to: 40, start: now, length: 0.16, peak: 0.07 * roll });
-        grit(graph, { from: 1400, to: 300, start: now, length: 0.03, peak: 0.06 }, 'lowpass', 1);
-        grit(graph, { from: 520, to: 180, start: now, length: 0.08, peak: 0.05 }, 'lowpass', 0.9);
-        break;
-      case 'hit': {
-        grit(graph, { from: 3200 * roll, to: 1400, start: now, length: 0.035, peak: 0.12 * roll }, 'bandpass', 2.5);
-        grit(graph, { from: 2400 * roll, to: 900, start: now + 0.02, length: 0.05, peak: 0.1 * roll }, 'bandpass', 2);
-        grit(graph, { from: 1800, to: 700, start: now + 0.07, length: 0.04, peak: 0.06 }, 'bandpass', 2);
-        grit(graph, { from: 1200, to: 300, start: now + 0.045, length: 0.12, peak: 0.1 }, 'lowpass', 0.8);
-        thump(graph, { from: 110 * roll, to: 50, start: now, length: 0.08, peak: 0.1 * roll });
-        break;
-      }
-      case 'kill': {
-        const level = roll * this.killScale(now);
-        grit(graph, { from: 2200, to: 700, start: now, length: 0.05, peak: 0.1 * level }, 'bandpass', 1.4);
-        grit(graph, { from: 500, to: 150, start: now + 0.03, length: 0.1, peak: 0.08 * level }, 'lowpass', 0.9);
-        grit(graph, { from: 1000, to: 120, start: now, length: 0.5, peak: 0.14 * level }, 'lowpass', 0.7);
-        thump(graph, { from: 80 * roll, to: 28, start: now, length: 0.45, peak: 0.16 * level });
-        break;
-      }
-      case 'hurt':
-        grit(graph, { from: 300, to: 160, start: now, length: 0.3, peak: 0.14 * roll }, 'bandpass', 1.2);
-        thump(graph, { from: 70 * roll, to: 40, start: now, length: 0.25, peak: 0.14 * roll });
-        break;
-      case 'rebound':
-        thump(graph, { from: 65, to: 175, start: now, length: 0.23, peak: 0.19 });
-        grit(graph, { from: 1700, to: 200, start: now, length: 0.38, peak: 0.14 }, 'lowpass', 0.8);
-        break;
-      case 'slam':
-        thump(graph, { from: 95, to: 24, start: now, length: 0.7, peak: 0.3 });
-        thump(graph, { from: 48, to: 180, start: now + 0.05, length: 0.28, peak: 0.16 });
-        grit(graph, { from: 2600, to: 90, start: now, length: 0.9, peak: 0.2 }, 'lowpass', 0.7);
-        grit(graph, { from: 700, to: 200, start: now + 0.08, length: 0.35, peak: 0.12 }, 'bandpass', 1.1);
-        break;
-      case 'laser':
-        thump(graph, { from: 96, to: 92, start: now, length: 0.26, peak: 0.1 });
-        thump(graph, { from: 144, to: 139, start: now, length: 0.26, peak: 0.05 });
-        grit(graph, { from: 1900, to: 1500, start: now, length: 0.26, peak: 0.035 }, 'bandpass', 3);
-        break;
-      case 'tally':
-        thump(graph, { from: 120, to: 78, start: now, length: 0.22, peak: 0.2 });
-        grit(graph, { from: 900, to: 300, start: now, length: 0.12, peak: 0.06 }, 'lowpass', 0.9);
-        break;
-      case 'bank':
-        thump(graph, { from: 82, to: 196, start: now, length: 0.9, peak: 0.2 });
-        thump(graph, { from: 123, to: 294, start: now + 0.1, length: 0.9, peak: 0.12 });
-        grit(graph, { from: 500, to: 2600, start: now, length: 0.95, peak: 0.07 }, 'lowpass', 0.8);
-        break;
-      case 'jump':
-        thump(graph, { from: 44, to: 150, start: now, length: 1.5, peak: 0.3 });
-        grit(graph, { from: 180, to: 3200, start: now, length: 1.5, peak: 0.16 }, 'lowpass', 0.7);
-        grit(graph, { from: 2600, to: 120, start: now + 1.45, length: 0.9, peak: 0.18 }, 'lowpass', 0.7);
+        burst(2900, 750, 0.027, 0.19);
+        tone(182 * pitch, 58 * pitch, 0.145, 0.16, { sweep: 0.036 });
+        burst(930, 240, 0.108, 0.21, { delay: 0.016 * variation(), resonance: 1.3 });
         break;
       case 'heavy':
-        thump(graph, { from: 110 * roll, to: 34, start: now, length: 0.24, peak: 0.24 * roll });
-        thump(graph, { from: 62 * roll, to: 30, start: now, length: 0.32, peak: 0.12 * roll });
-        grit(graph, { from: 900, to: 160, start: now, length: 0.12, peak: 0.09 }, 'lowpass', 0.9);
+        burst(3700, 390, 0.07, 0.32);
+        tone(154 * pitch, 43, 0.34, 0.25, { sweep: 0.065, type: 'sine' });
+        tone(119, 72, 0.16, 0.092, { delay: 0.036, fm: 271 * pitch });
+        burst(1200, 130, 0.32, 0.26, { delay: 0.02 });
         break;
-      case 'snared':
-        thump(graph, { from: 130, to: 44, start: now, length: 0.5, peak: 0.26 });
-        grit(graph, { from: 1300, to: 240, start: now, length: 0.6, peak: 0.14 }, 'bandpass', 1.6);
+      case 'hit':
+        burst(4800, 1700, 0.037, 0.25, { resonance: 2.3 });
+        tone(246 * pitch, 88, 0.077, 0.083, { sweep: 0.022, fm: 493 * pitch });
+        burst(2100, 530, 0.085, 0.26, { delay: 0.019 * variation(0.45), resonance: 3.2 });
         break;
-      case 'snare':
-        grit(graph, { from: 380, to: 1500, start: now, length: 0.28, peak: 0.16 }, 'bandpass', 1.4);
-        thump(graph, { from: 150, to: 62, start: now, length: 0.3, peak: 0.2 });
-        thump(graph, { from: 150, to: 62, start: now + 0.07, length: 0.3, peak: 0.14 });
-        thump(graph, { from: 150, to: 62, start: now + 0.14, length: 0.3, peak: 0.1 });
+      case 'kill':
+        burst(4100, 540, 0.095, 0.38);
+        tone(142 * pitch, 39, 0.37, 0.195, { sweep: 0.094 });
+        burst(1850, 260, 0.26, 0.39, { delay: 0.024 * variation(0.4), resonance: 1.7, flutter: 31 * pitch });
+        burst(780, 100, 0.47, 0.26, { attack: 0.042 });
         break;
-      case 'coil':
-        thump(graph, { from: 46, to: 92, start: now, length: 0.95, peak: 0.26 });
-        grit(graph, { from: 200, to: 1200, start: now, length: 0.95, peak: 0.09 }, 'bandpass', 2.2);
+      case 'hurt':
+        burst(3100, 270, 0.24, 0.34);
+        tone(154, 49, 0.42, 0.21, { fm: 103 * pitch, sweep: 0.16 });
+        tone(93, 36, 0.33, 0.13, { delay: 0.105 });
         break;
-      case 'lunge':
-        grit(graph, { from: 2400, to: 260, start: now, length: 0.55, peak: 0.2 }, 'lowpass', 0.8);
-        thump(graph, { from: 170, to: 48, start: now, length: 0.5, peak: 0.24 });
+      case 'rebound':
+        burst(2500, 290, 0.12, 0.23);
+        tone(135 * pitch, 56, 0.19, 0.16, { sweep: 0.033 });
+        tone(92, 157, 0.2, 0.075, { delay: 0.026, fm: 327 * pitch });
         break;
-      case 'pod':
-        thump(graph, { from: 210, to: 70, start: now, length: 0.34, peak: 0.2 * roll });
-        grit(graph, { from: 600, to: 2400, start: now, length: 0.42, peak: 0.1 }, 'bandpass', 1.2);
-        break;
-      case 'roar':
-        thump(graph, { from: 38, to: 96, start: now, length: 1.6, peak: 0.34 });
-        thump(graph, { from: 57, to: 30, start: now + 0.2, length: 1.6, peak: 0.26 });
-        grit(graph, { from: 140, to: 1700, start: now, length: 1.8, peak: 0.16 }, 'bandpass', 1.6);
-        grit(graph, { from: 2200, to: 180, start: now + 0.9, length: 1.1, peak: 0.12 }, 'lowpass', 0.8);
-        break;
-      case 'lock':
-        for (const beat of [0, 0.2, 0.4]) {
-          thump(graph, { from: 150, to: 215, start: now + beat, length: 0.16, peak: 0.2 });
-          grit(graph, { from: 700, to: 1100, start: now + beat, length: 0.12, peak: 0.07 }, 'bandpass', 2);
-        }
-        break;
-      case 'tractor':
-        thump(graph, { from: 62, to: 118, start: now, length: 1.1, peak: 0.24 });
-        thump(graph, { from: 93, to: 177, start: now, length: 1.1, peak: 0.1 });
-        grit(graph, { from: 260, to: 900, start: now, length: 1.1, peak: 0.1 }, 'lowpass', 0.9);
-        break;
-      case 'capture':
-        thump(graph, { from: 210, to: 38, start: now, length: 0.7, peak: 0.3 });
-        grit(graph, { from: 1600, to: 140, start: now, length: 0.8, peak: 0.16 }, 'lowpass', 0.8);
-        break;
-      case 'rescue':
-        thump(graph, { from: 88, to: 262, start: now, length: 0.45, peak: 0.22 });
-        thump(graph, { from: 131, to: 392, start: now + 0.14, length: 0.5, peak: 0.16 });
-        grit(graph, { from: 400, to: 2200, start: now, length: 0.5, peak: 0.08 }, 'lowpass', 0.8);
+      case 'slam':
+        burst(4900, 340, 0.115, 0.46);
+        tone(163 * pitch, 37, 0.74, 0.32, { sweep: 0.095, type: 'sine' });
+        tone(97, 238, 0.33, 0.15, { delay: 0.054, fm: 371 * pitch });
+        burst(1780, 105, 0.89, 0.39, { attack: 0.057 });
         break;
       case 'boost':
-        grit(graph, { from: 250, to: 900, start: now, length: 0.5, peak: 0.1 * roll }, 'lowpass', 0.7);
-        thump(graph, { from: 60 * roll, to: 40, start: now, length: 0.3, peak: 0.05 * roll });
+        tone(112 * pitch, 43, 0.22, 0.105, { sweep: 0.058 });
+        burst(440, 2400, 0.29, 0.24, { attack: 0.065, resonance: 0.85 });
+        burst(1350, 170, 0.39, 0.2, { delay: 0.09, attack: 0.05 });
         break;
       case 'drill':
-        for (let index = 0; index < DRILL_PULSES; index++) {
-          grit(
-            graph,
-            { from: 260, to: 340, start: now + index * DRILL_PULSE_GAP, length: 0.035, peak: 0.1 * variation() },
-            'bandpass',
-            1.5,
-          );
-        }
-        thump(graph, { from: 65 * roll, to: 45, start: now, length: 0.4, peak: 0.06 * roll });
-        break;
-      case 'wave':
-        thump(graph, { from: 70 * roll, to: 45, start: now, length: 0.22, peak: 0.13 * roll });
-        thump(graph, { from: 55 * roll, to: 38, start: now + 0.16, length: 0.22, peak: 0.1 * roll });
-        break;
-      case 'lost':
-        grit(graph, { from: 500, to: 80, start: now, length: 1.2, peak: 0.16 * roll }, 'lowpass', 0.7);
-        thump(graph, { from: 70 * roll, to: 30, start: now, length: 1, peak: 0.12 * roll });
-        break;
-      case 'win':
-        grit(graph, { from: 200, to: 700, start: now, length: 0.8, peak: 0.1 }, 'lowpass', 0.7);
-        [60, 75, 95].forEach((base, index) => {
-          thump(graph, { from: base * roll, to: base * 0.5, start: now + index * 0.2, length: 0.22, peak: 0.12 * roll });
-        });
+        burst(530, 2100, 0.61, 0.24, { attack: 0.23, flutter: 11, resonance: 1.1 });
+        tone(59, 114, 0.59, 0.102, { attack: 0.14, fm: 46 });
         break;
       case 'skim':
-        grit(graph, { from: 450, to: 650, start: now, length: 0.16, peak: 0.05 * roll }, 'bandpass', 1);
+        burst(2900, 460, 0.18, 0.136, { attack: 0.036, resonance: 1.15 });
         break;
       case 'volley':
-        grit(graph, { from: 500, to: 160, start: now, length: 0.3, peak: 0.06 * roll }, 'lowpass', 0.8);
-        thump(graph, { from: 120 * roll, to: 70, start: now, length: 0.2, peak: 0.06 * roll });
+        burst(1630, 490, 0.069, 0.145, { resonance: 1.6 });
+        tone(164 * pitch, 81, 0.097, 0.06, { sweep: 0.041, fm: 215 });
+        break;
+      case 'lock':
+        for (const delay of [0, 0.2, 0.4]) {
+          tone(132, 114, 0.155, 0.125, { delay, fm: 301 });
+          burst(1900, 780, 0.075, 0.17, { delay, resonance: 2 });
+        }
+        break;
+      case 'capture':
+        burst(450, 2900, 0.35, 0.25, { attack: 0.27, resonance: 1.5 });
+        tone(165, 33, 0.78, 0.22, { attack: 0.12, fm: 79 });
+        burst(2400, 90, 0.56, 0.36, { delay: 0.28 });
+        tone(89, 36, 0.53, 0.19, { delay: 0.28, sweep: 0.09 });
+        break;
+      case 'rescue':
+        burst(3200, 440, 0.16, 0.32);
+        tone(144, 55, 0.47, 0.22, { sweep: 0.07 });
+        burst(440, 3700, 0.97, 0.21, { attack: 0.33, resonance: 1.3 });
+        [110, 165, 220, 277.18, 330].forEach((note, index) => {
+          tone(note * 0.985, note, 1.23 - index * 0.1, 0.113 - index * 0.014,
+            { delay: 0.052 + index * 0.093, attack: 0.065, sweep: 0.09 });
+        });
+        break;
+      case 'snare':
+        burst(620, 3200, 0.28, 0.23, { attack: 0.05, resonance: 1.6, flutter: 15 });
+        tone(174 * pitch, 62, 0.22, 0.105, { fm: 233 });
+        break;
+      case 'snared':
+        burst(2700, 250, 0.43, 0.24, { resonance: 2.4, flutter: 19 });
+        tone(131, 45, 0.57, 0.15, { fm: 63 });
+        break;
+      case 'coil':
+        tone(47, 108, 1, 0.139, { attack: 0.79, fm: 41 });
+        burst(280, 1900, 1, 0.25, { attack: 0.83, resonance: 1.7, flutter: 10 });
+        break;
+      case 'lunge':
+        burst(3700, 290, 0.35, 0.29, { attack: 0.024 });
+        tone(185 * pitch, 47, 0.34, 0.165, { sweep: 0.089, fm: 186 });
+        break;
+      case 'pod':
+        burst(2450, 650, 0.047, 0.21);
+        tone(173 * pitch, 69, 0.163, 0.115, { sweep: 0.05 });
+        burst(410, 2250, 0.24, 0.18, { attack: 0.053, resonance: 1.1 });
+        break;
+      case 'roar':
+        tone(53, 106, 1.51, 0.2, { attack: 0.39, fm: 39 });
+        tone(87, 34, 1.72, 0.186, { delay: 0.16, attack: 0.49, fm: 56 });
+        burst(270, 1850, 1.42, 0.39, { attack: 0.61, resonance: 1.4, flutter: 13 });
+        burst(2300, 105, 1.09, 0.31, { delay: 0.83, attack: 0.09 });
+        break;
+      case 'wave':
+        burst(320, 1410, 0.47, 0.16, { attack: 0.22, resonance: 1.6, flutter: 24 });
+        tone(89, 48, 0.33, 0.109, { delay: 0.12 });
         break;
       case 'repair':
-        thump(graph, { from: 330 * roll, to: 520, start: now, length: 0.18, peak: 0.08 * roll });
-        thump(graph, { from: 440 * roll, to: 660, start: now + 0.08, length: 0.26, peak: 0.07 * roll });
-        grit(graph, { from: 800, to: 2400, start: now + 0.05, length: 0.25, peak: 0.03 }, 'bandpass', 3);
+        burst(2600, 720, 0.056, 0.16);
+        tone(217, 220, 0.34, 0.074, { attack: 0.016 });
+        tone(328, 330, 0.38, 0.057, { delay: 0.073, attack: 0.022 });
+        break;
+      case 'tally':
+        burst(2100, 530, 0.044, 0.19);
+        tone(137 * pitch, 76, 0.158, 0.137, { sweep: 0.037, fm: 310 });
+        break;
+      case 'bank':
+        burst(610, 3200, 0.96, 0.22, { attack: 0.77, resonance: 2.5, flutter: 18 });
+        tone(74, 147, 0.95, 0.097, { attack: 0.71 });
+        tone(152, 73, 0.2, 0.143, { delay: 0.86, sweep: 0.045 });
+        break;
+      case 'jump':
+        tone(42, 124, 1.54, 0.17, { attack: 1.39, fm: 34 });
+        burst(170, 3350, 1.53, 0.28, { attack: 1.41, resonance: 1.15 });
+        tone(142, 36, 0.87, 0.27, { delay: 1.45, sweep: 0.15, type: 'sine' });
+        burst(3600, 105, 0.95, 0.34, { delay: 1.45 });
+        break;
+      case 'win':
+        burst(280, 2400, 1.06, 0.21, { attack: 0.42 });
+        [73.42, 110, 146.83, 185].forEach((note, index) => {
+          const delay = index * 0.155;
+          tone(note * 1.12, note, 0.8, 0.123, { delay, attack: 0.014, sweep: 0.046 });
+          burst(1650, 370, 0.1, 0.17, { delay });
+        });
+        break;
+      case 'lost':
+        tone(96, 32, 1.25, 0.16, { fm: 69, attack: 0.08 });
+        burst(1250, 95, 1.21, 0.26, { attack: 0.12 });
+        tone(69, 36, 0.74, 0.12, { delay: 0.39, type: 'sine' });
         break;
     }
   }
