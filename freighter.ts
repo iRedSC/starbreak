@@ -13,6 +13,12 @@ export type Freighter = {
   colliders: { center: Point, size: Point, spin?: number }[]
   /** Solid balls in model space, for anything round: asteroids, domes, tanks. */
   rocks?: { center: Point, radius: number }[]
+  /**
+   * Orbs mounted on the landmark, in model space. `at` is the orb's centre, held clear of the surface by
+   * its mount; `facing` is a unit vector pointing straight away from the surface it is mounted on, which
+   * is the side you fly in from and the way a slam throws you.
+   */
+  orbs?: { at: Point, facing: Point }[]
 }
 
 /** Everything solid about a landmark, in its own space. */

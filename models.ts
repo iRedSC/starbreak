@@ -1023,6 +1023,259 @@ export const seeker = (() => {
   return body
 })()
 
+const brood = 0x40204e, orchid = 0xd3499d, silk = 0xffedcf, serum = 0x66ffdc
+const jointShape = new THREE.IcosahedronGeometry(1, 0)
+type SpiderLeg = [knee: Point, ankle: Point, claw: Point]
+type SpiderFrame = [front: SpiderLeg, middleFront: SpiderLeg, middleRear: SpiderLeg, rear: SpiderLeg]
+
+function spiderLegs(root: THREE.Group, frame: SpiderFrame, width: number, shell: number, band: number, style: 'smooth' | 'hairy' | 'royal' | 'young' = 'smooth') {
+  frame.forEach(([knee, ankle, claw], index) => {
+    const hip: Point = [1, -.18, 1.57 - index * .61]
+    const part = hinged(hip)
+    spine(part, shell, hip, knee, width, width * .74)
+    spine(part, shell, knee, ankle, width * .87, width * .48)
+    spine(part, style === 'young' ? band : style === 'royal' ? silk : ink, ankle, claw, width * .58, .008)
+    if (style !== 'young') {
+      part.geometry(jointShape, band, shellAt(width * 1.22, width * 1.22, width * 1.22, knee))
+      part.geometry(jointShape, band, shellAt(width * .75, width * .75, width * .75, ankle))
+    }
+    if (style === 'hairy' || style === 'royal') {
+      const royal = style === 'royal'
+      const count = royal ? 4 : 9
+      for (let tooth = 0; tooth < count; tooth++) {
+        const base = new Vector3(...knee).lerp(new Vector3(...ankle), tooth / count)
+        const end = base.clone().add(new Vector3(royal ? .47 : .32, royal ? .81 : .45, tooth % 2 ? -.29 : .31))
+        spine(part, tooth % 2 ? band : shell, base.toArray(), end.toArray(), width * (royal ? .55 : .24), .004)
+      }
+      if (royal) {
+        spine(part, orchid, hip, knee, width * .72, width * .99)
+        part.geometry(shellShape, serum, shellAt(.13, .13, .13, [knee[0], knee[1], knee[2] + width]), true)
+      }
+    }
+    paired(root, part, 'leg', hip)
+  })
+}
+
+function spiderHead(shell: number, light: number, eyes: [Point, number][], young = false) {
+  const head = new Hull()
+  head.geometry(young ? jointShape : shellShape, shell, shellAt(1.64, 1.22, 1.7, [0, 0, .91]))
+  for (const [[across, height, depth], radius] of eyes) {
+    for (const side of [-1, 1]) {
+      const center: Point = [side * across, height, depth]
+      if (!young) head.geometry(shellShape, ink, shellAt(radius * 1.23, radius * 1.23, radius, center))
+      head.geometry(young ? jointShape : shellShape, light, shellAt(radius, radius, radius, [center[0], height, depth + radius * .32]), true)
+      if (radius > .5) {
+        head.geometry(shellShape, 0x141335, shellAt(.39, .46, .23, [center[0], height, depth + radius * 1.14]))
+        head.geometry(jointShape, silk, shellAt(.16, .16, .12, [center[0] - .14, height + .2, depth + radius * 1.42]), true)
+      }
+    }
+  }
+  return head
+}
+
+function mouthParts(root: THREE.Group, shell: number, enamel: number, tip: Point, width: number) {
+  const base: Point = [.54, -.54, 2.05]
+  const jaw = hinged(base)
+  const bend: Point = [.59 + width * .56, -.81, tip[2] - .45]
+  spine(jaw, shell, base, bend, width, width * .81)
+  spine(jaw, enamel, bend, tip, width * .84, .008)
+  paired(root, jaw, 'jaw', base)
+  const socket: Point = [1.02, -.41, 1.7]
+  const palp = hinged(socket)
+  const knuckle: Point = [1.46, -.7, 2.4]
+  spine(palp, shell, socket, knuckle, width * .53, width * .37)
+  spine(palp, enamel, knuckle, [1.18, -.36, 2.97], width * .46, .023)
+  paired(root, palp, 'feeler', socket)
+}
+
+function spitter() {
+  const jade = 0x146559, acid = 0xcaff31
+  const head = spiderHead(jade, acid, [[[.39, .45, 2.39], .32], [[.99, .34, 2.1], .2], [[.72, .86, 1.8], .16]])
+  for (const side of [-1, 1]) head.geometry(shellShape, acid, shellAt(.48, .54, .64, [side * .85, -.38, 2.33]), true)
+  head.cylinder(ink, [0, -.24, 2.8], .52, 1.26, false, 8, .68)
+  head.cylinder(acid, [0, -.24, 3.4], .48, .24, true)
+  head.cylinder(ink, [0, -.24, 3.51], .31, .14)
+  const root = head.build()
+  glow(root, acid, 2.6, [0, -.24, 3.58], .52)
+  abdomen(root, [0, 0, -.35], part => {
+    part.geometry(shellShape, jade, shellAt(1.38, 1.2, 1.92, [0, .21, -1.69]))
+    for (const side of [-1, 1]) spine(part, 0x81ba22, [side * .83, .84, -1.08], [side * .31, .51, -3.68], .36, .015)
+  })
+  spiderLegs(root, [
+    [[2.51, 1.54, 2.1], [3.63, .49, 1], [4.37, -.56, -.5]],
+    [[2.94, .71, 1], [3.99, -.34, -.46], [4.25, -1.48, -1.93]],
+    [[2.88, -.14, .08], [3.52, -1.03, -1.68], [3.58, -1.8, -3.13]],
+    [[2.23, .9, -1.16], [2.64, .37, -2.83], [2.19, -.71, -4.2]],
+  ], .24, jade, acid)
+  mouthParts(root, jade, bone, [.29, -1.28, 3.2], .26)
+  return root
+}
+
+function jumper() {
+  const cobalt = 0x354abe, cyan = 0x2afcff, gold = 0xffac29
+  const head = spiderHead(cobalt, cyan, [[[.72, .21, 2.36], .68], [[1.44, .39, 1.72], .23], [[1.11, .91, 1.49], .19]])
+  for (const side of [-1, 1]) spine(head, gold, [side * .18, .93, 2.15], [side * 1.53, 1.28, 1.63], .17, .035)
+  const root = head.build()
+  abdomen(root, [0, 0, -.2], part => {
+    part.geometry(shellShape, 0x762edd, shellAt(1.81, 1.49, 1.61, [0, .47, -1.37]))
+    for (const side of [-1, 1]) {
+      spine(part, cyan, [side * 1.56, .86, -.97], [0, 1.81, -1.93], .28, .13)
+      spine(part, gold, [side * 1.35, .92, -2], [0, 1.43, -2.63], .21, .09)
+    }
+  })
+  spiderLegs(root, [
+    [[2.54, .44, 2.46], [2.14, -1.17, 2.83], [1.63, -1.54, 3.59]],
+    [[3.32, .02, 1.26], [2.96, -1.58, 1.39], [3.82, -1.83, 2.11]],
+    [[3.68, .77, -.23], [3.17, -1.21, -.42], [4.16, -1.67, -1.24]],
+    [[2.78, 1.52, -1.57], [2.31, -.76, -1.98], [3.35, -1.54, -2.77]],
+  ], .44, cobalt, gold)
+  mouthParts(root, cobalt, gold, [.2, -1.37, 3.06], .38)
+  return root
+}
+
+function widow() {
+  const jet = 0x131424, ruby = 0xff1236
+  const root = spiderHead(jet, ruby, [[[.31, .14, 2.55], .26], [[.87, .28, 2.26], .2], [[.57, .67, 2.16], .15]]).build()
+  abdomen(root, [0, .19, -.22], part => {
+    part.geometry(shellShape, jet, shellAt(2.02, 2.06, 2.12, [0, 1.36, -1.86]))
+    part.face(ruby, [[-.86, 2.93, -.44], [.86, 2.93, -.44], [0, 2.1, .22]], .14, true)
+    part.face(ruby, [[0, 2.15, .22], [.74, 1.37, .29], [-.74, 1.37, .29]], .14, true)
+    for (const side of [-1, 1]) spine(part, 0x656488, [side * 1.48, 2.5, -1.33], [side * .61, 3.35, -2.14], .14, .015)
+  })
+  spiderLegs(root, [
+    [[3.23, 1.68, 2.76], [4.24, -.67, 3.34], [3.19, -2.9, 3.92]],
+    [[4.13, .66, 1.48], [4.96, -1.47, 1.17], [4.39, -2.35, .64]],
+    [[4.47, 1.55, -.92], [5.1, -.52, -1.29], [4.86, -1.45, -2.1]],
+    [[3.52, 2.89, -2.27], [4.21, 1.03, -3.48], [3.74, -.71, -4.37]],
+  ], .165, 0x292639, 0xe82740)
+  mouthParts(root, jet, ruby, [.16, -1.69, 3.14], .3)
+  return root
+}
+
+function tarantula() {
+  const copper = 0xd45b22, umber = 0x572626
+  const head = spiderHead(umber, 0xffcf4d, [[[.38, .34, 2.47], .31], [[.99, .42, 2.12], .24], [[.67, .8, 2], .18]])
+  for (const side of [-1, 1]) {
+    for (let tuft = 0; tuft < 7; tuft++) spine(head, tuft % 2 ? copper : umber, [side * 1.09, .22, 1.9 - tuft * .25], [side * 1.91, 1.03 + tuft * .09, 2.18 - tuft * .41], .26, .01)
+  }
+  const root = head.build()
+  abdomen(root, [0, 0, -.32], part => {
+    part.geometry(shellShape, umber, shellAt(2.04, 1.58, 1.97, [0, .18, -1.65]))
+    for (const side of [-1, 1]) {
+      for (let row = 0; row < 5; row++) spine(part, copper, [0, 1.53, -.92 - row * .41], [side * 1.91, 1.04, -1.12 - row * .54], .24, .012)
+    }
+  })
+  spiderLegs(root, [
+    [[2.65, 1.3, 2.49], [3.61, -.09, 3.21], [3.14, -1.62, 3.86]],
+    [[3.54, .68, 1.26], [4.59, -.68, 1.68], [4.38, -2.01, 2.04]],
+    [[3.81, .26, -.52], [4.68, -1.03, -.77], [4.39, -1.97, -1.38]],
+    [[3.09, 1.06, -1.82], [3.92, -.56, -2.62], [3.48, -1.67, -3.36]],
+  ], .54, umber, copper, 'hairy')
+  mouthParts(root, copper, bone, [.16, -2.04, 3.83], .62)
+  return root
+}
+
+export const matriarchEyes: Point[] = []
+export const matriarchSpinneret: Point = [0, .6, -4.92]
+export const matriarchFangs: [Point, Point] = [[-.24, -2.42, 4.14], [.24, -2.42, 4.14]]
+
+function cocoon(part: Hull, [across, height, depth]: Point, size: number) {
+  part.geometry(shellShape, serum, shellAt(size * .87, size, size * .87, [across, height, depth]), true)
+  for (let rib = 0; rib < 9; rib++) {
+    const angle = rib * Math.PI * 2 / 9
+    const wrap = (turn: number, rise: number, radius: number): Point => [across + size * radius * Math.cos(angle + turn), height + rise * size, depth + size * radius * Math.sin(angle + turn)]
+    const upper = wrap(.26, .63, .74)
+    const belt = wrap(.52, 0, .91)
+    const lower = wrap(.78, -.63, .74)
+    spine(part, silk, wrap(0, 1.23, .08), upper, size * .19, size * .13)
+    spine(part, silk, upper, belt, size * .13, size * .1)
+    spine(part, silk, belt, lower, size * .1, size * .13)
+    spine(part, silk, lower, wrap(1, -1.09, .06), size * .13, size * .21)
+  }
+}
+
+export const eggSac = (() => {
+  const part = new Hull()
+  cocoon(part, [0, 0, 0], 1)
+  const root = part.build()
+  glow(root, serum, 3.6, [0, 0, .52], .48)
+  return root
+})()
+
+function matriarch() {
+  const head = new Hull()
+  head.geometry(shellShape, brood, shellAt(1.91, 1.57, 1.96, [0, .06, .94]))
+  head.geometry(shellShape, ink, shellAt(1.71, 1.13, .91, [0, .27, 2.16]))
+  const sockets: [Point, number][] = [[[.48, .23, 3], .42], [[1.23, .28, 2.78], .28], [[.38, .95, 2.79], .21], [[.94, .86, 2.63], .19]]
+  for (const side of [-1, 1]) {
+    for (const [[across, height, depth], radius] of sockets) {
+      const eye: Point = [side * across, height, depth]
+      matriarchEyes.push(eye)
+      head.geometry(shellShape, orchid, shellAt(radius * 1.21, radius * 1.21, radius, [eye[0], height, depth - .13]))
+      head.geometry(shellShape, serum, shellAt(radius, radius, radius, eye), true)
+      head.geometry(jointShape, silk, shellAt(radius * .39, radius * .64, radius * .3, [eye[0], height, depth + radius * .87]), true)
+    }
+    head.frame.makeScale(side, 1, 1)
+    head.face(0x873a83, [[.04, 1.24, 2.63], [1.97, 1.91, 1.09], [1.61, .63, 2.26]], .36)
+    for (let ridge = 0; ridge < 4; ridge++) {
+      const base: Point = [1.39, .51, 1.96 - ridge * .52]
+      const peak: Point = [2.2 + ridge * .07, 1.18 + ridge * .42, 1.55 - ridge * .72]
+      spine(head, ridge % 2 ? orchid : brood, base, peak, .43, .023)
+      spine(head, silk, base, [peak[0] + .07, peak[1] + .16, peak[2] + .04], .21, .012)
+    }
+    head.frame.identity()
+  }
+  const root = head.build()
+  glow(root, serum, 3.4, [0, .38, 3.29], .39)
+  abdomen(root, [0, .22, -.36], part => {
+    part.geometry(shellShape, brood, shellAt(2.47, 2.32, 2.49, [0, 1.04, -1.98]))
+    for (const side of [-1, 1]) {
+      for (let row = 0; row < 5; row++) {
+        const depth = -.63 - row * .64
+        const rise = Math.sqrt(1 - ((depth + 1.98) / 2.49) ** 2)
+        const crest: Point = [0, 1.04 + 2.29 * rise, depth]
+        const edge: Point = [side * 2.19 * rise, 1.04 + rise, depth - .41]
+        spine(part, row % 2 ? orchid : 0x853373, crest, edge, .27, .19)
+        spine(part, silk, edge, [side * 2.68 * rise, 1.69 + rise, depth - .8], .2, .012)
+        part.geometry(jointShape, serum, shellAt(.19, .16, .21, [edge[0], edge[1] + .09, edge[2] + .13]), true)
+      }
+      for (let row = 0; row < 3; row++) {
+        const depth = -.56 - row * 1.1
+        const offset = side * (row === 1 ? 1.54 : 1.21)
+        spine(part, silk, [offset, .09, depth], [offset, -1.46, depth], .21, .08)
+        cocoon(part, [offset, -1.52 + row * .09, depth], .57)
+      }
+      spine(part, orchid, [side * .77, .81, -3.63], [side * .44, .61, -4.83], .45, .18)
+    }
+    spine(part, silk, [0, .69, -4.04], matriarchSpinneret, .51, .19)
+    part.geometry(shellShape, serum, shellAt(.17, .17, .09, matriarchSpinneret), true)
+  })
+  spiderLegs(root, [
+    [[2.99, 2.24, 2.56], [4.45, .22, 3.21], [3.67, -2.34, 4.33]],
+    [[3.79, 1.02, 1.38], [4.95, -.95, 1.61], [4.56, -2.68, 2.36]],
+    [[4.12, 1.89, -.83], [5.06, -.46, -.89], [4.91, -1.91, -1.62]],
+    [[3.37, 3.13, -2.03], [4.42, 1.09, -3.29], [4.07, -.99, -4.61]],
+  ], .37, brood, 0xb34891, 'royal')
+  mouthParts(root, orchid, silk, matriarchFangs[1], .68)
+  return root
+}
+
+function spiderling() {
+  const root = spiderHead(brood, serum, [[[.58, .18, 2.26], .55], [[1.22, .45, 1.77], .24]], true).build()
+  abdomen(root, [0, 0, -.31], part => {
+    part.geometry(jointShape, orchid, shellAt(1.83, 1.87, 1.94, [0, .53, -1.48]))
+    part.geometry(jointShape, serum, shellAt(.62, .61, .59, [0, 1.78, -.64]), true)
+  })
+  spiderLegs(root, [
+    [[2.61, 1.28, 2.12], [3.55, .3, 2.67], [3.16, -.97, 3.08]],
+    [[3.12, .12, 1.12], [3.91, -.81, 1.43], [3.58, -1.77, 1.51]],
+    [[3.43, .86, -.41], [4.15, -.23, -.68], [3.93, -1.21, -1.39]],
+    [[2.64, 1.94, -1.49], [3.41, .71, -2.23], [3.23, -.35, -3.26]],
+  ], .29, brood, orchid, 'young')
+  mouthParts(root, brood, silk, [.19, -1.58, 3.11], .36)
+  return root
+}
+
 export const swarm = {
   wasp: wasp(),
   moth: moth(),
@@ -1035,19 +1288,13 @@ export const swarm = {
   dragonfly: dragonfly(),
   queen: queen(),
   midge: midge(),
-  // Zone 2, the asteroid belt: spider-like. These stand in until their own models land.
-  spitter: weaver(),
-  jumper: weaver(),
-  widow: weaver(),
-  tarantula: weaver(),
-  matriarch: queen(),
-  spiderling: midge(),
+  spitter: spitter(),
+  jumper: jumper(),
+  widow: widow(),
+  tarantula: tarantula(),
+  matriarch: matriarch(),
+  spiderling: spiderling(),
 }
-
-/** The matriarch's eight eyes, where her silk leaves her, and the egg sac she lays, in her model's space. Stand-ins for now. */
-export const matriarchEyes: Point[] = [[-1.48, .48, 3.96], [1.48, .48, 3.96]]
-export const matriarchSpinneret: Point = [0, -1, -4]
-export const eggSac = seeker.clone()
 
 /** The ship a fly is carrying, and the one that flies back to you when the fly dies. */
 export const captive = (() => {

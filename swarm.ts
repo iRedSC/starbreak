@@ -23,6 +23,10 @@ const hover = {
   weaver: { range: 215, sway: 22, close: 60, retreat: 40, drift: .7, turn: 1.8, pace: 60 },
   mantis: { range: 150, sway: 30, close: 90, retreat: 55, drift: 1.6, turn: 2.6, pace: 90 },
   lantern: { range: 205, sway: 34, close: 55, retreat: 36, drift: .9, turn: 1.6, pace: 55 },
+  // The widow hangs far back and barely moves: it creeps after you, never darts.
+  widow: { range: 275, sway: 8, close: 40, retreat: 24, drift: .15, turn: .9, pace: 40 },
+  // The tarantula sits close and lumbers after you; it is slow to turn and slow to back off.
+  tarantula: { range: 165, sway: 14, close: 68, retreat: 34, drift: .45, turn: 1.3, pace: 68 },
 } as const
 type Hoverer = keyof typeof hover
 export const hovers = (species: Species): species is Hoverer => species in hover
@@ -45,9 +49,107 @@ const flight = {
   moth: { enter: 118, hold: 120, dive: 128 },
   // The queen's drones are quick, so they can keep up with formations that change shape on the beat.
   midge: { enter: 175, hold: 235, dive: 185 },
+  spitter: { enter: 150, hold: 148, dive: 172 },
+  // The matriarch's drones, as quick as the queen's.
+  spiderling: { enter: 175, hold: 235, dive: 185 },
 } as const
 type Flier = keyof typeof flight
 const flies = (species: Species): species is Flier => species in flight
+
+/**
+ * Who decides when each bug attacks. A 'line' bug attacks on its own (bolts from the barrage, or a beam if
+ * it is a captor). A 'boss' is flown by its own controller through `station`, fires only when that controller
+ * says, and is tough. A 'drone' is a boss's escort: it flies a route but only fires when its boss says.
+ */
+const standing: Record<Species, 'line' | 'boss' | 'drone'> = {
+  wasp: 'line', moth: 'line', beetle: 'line', fly: 'line', weaver: 'line', mantis: 'line', lantern: 'line', hornet: 'line', dragonfly: 'line',
+  queen: 'boss', midge: 'drone',
+  spitter: 'line', jumper: 'line', widow: 'line', tarantula: 'line',
+  matriarch: 'boss', spiderling: 'drone',
+}
+/** Bugs the barrage winds up and fires on its own: not captors, bosses or drones. */
+export const firesBolts = (species: Species) => standing[species] === 'line' && !captorKind[species]
+
+/** The jumper's hop: it perches near you, crouches as its tell, springs in an arc to a new perch beside your path, and fires the moment it lands. */
+const leaper = {
+  jumper: {
+    /** Seconds sitting dead still on a perch before it crouches; the first perch after arriving is shorter. */
+    perch: 1.45, firstPerch: .8,
+    /** Seconds crouched low before the spring: the warning that it is about to jump. */
+    crouch: .42,
+    /** Each new perch is this far from where you will be, off to one side. */
+    range: 185,
+    /** Seconds ahead along your motion that "where you will be" is taken. */
+    lead: .75,
+    /** Its speed through the air, and the shortest and longest a leap may take. */
+    speed: 430, shortest: .35, longest: 1,
+    /** How high the arc rises above the straight line, as a share of the leap's length, and at most. */
+    arc: .2, crest: 55,
+  },
+} as const
+type Leaper = keyof typeof leaper
+const leaps = (species: Species): species is Leaper => species in leaper
+
+/** What a leaping bug is doing. Each stage carries only what is true during it. */
+export type Leap =
+  /** Sitting dead still on its perch. */
+  | { stage: 'perched', until: number }
+  /** Crouched low, about to spring: the tell. */
+  | { stage: 'crouching', until: number }
+  /** In the air on a fixed arc from `from` to `to`, rising `height` above the straight line between them. It lands at `until`. */
+  | { stage: 'leaping', from: Vector3, to: Vector3, height: number, began: number, until: number }
+
+export type LeapSignal = {
+  time: number
+  position: Vector3
+  /** Where it would leap to right now, or null when it has nowhere to go (you are dead, or both sides are walled off). */
+  perch: Vector3 | null
+  /** It ran into something solid. */
+  stopped: boolean
+}
+
+/** The only place a leaping bug changes stage. */
+export function spring(state: Leap, { time, position, perch, stopped }: LeapSignal, rules: typeof leaper[Leaper]): Leap {
+  switch (state.stage) {
+    case 'perched':
+      return time >= state.until && perch ? { stage: 'crouching', until: time + rules.crouch } : state
+    case 'crouching': {
+      if (time < state.until) return state
+      if (!perch) return { stage: 'perched', until: time + rules.perch }
+      const span = position.distanceTo(perch)
+      const flight = MathUtils.clamp(span / rules.speed, rules.shortest, rules.longest)
+      return { stage: 'leaping', from: position.clone(), to: perch.clone(), height: Math.min(rules.crest, span * rules.arc), began: time, until: time + flight }
+    }
+    case 'leaping':
+      return time >= state.until || stopped ? { stage: 'perched', until: time + rules.perch } : state
+    default:
+      return state satisfies never
+  }
+}
+
+/** Who picks the moment a bug's bolts leave: the barrage's own rhythm, or the bug itself (a jumper fires as it lands, at `at`; null while it is not about to). */
+export type Cue = { by: 'barrage' } | { by: 'self', at: number | null }
+
+/**
+ * How each spider's eight legs walk. `rate` is strides per second at rest and `hurry` how many more per
+ * 100 m/s of speed; `swing` is how far each leg reaches; `heave` how much the abdomen swells with each breath
+ * and `breath` breaths per second; `roll` how much it leans into a turn.
+ */
+const gait = {
+  spitter: { rate: 1.3, hurry: 1.6, swing: .3, heave: .05, breath: .9, roll: .3 },
+  jumper: { rate: 1, hurry: 1.4, swing: .28, heave: .05, breath: 1.1, roll: .4 },
+  widow: { rate: .35, hurry: 1, swing: .16, heave: .07, breath: .45, roll: .15 },
+  tarantula: { rate: .7, hurry: 1.4, swing: .26, heave: .07, breath: .6, roll: .2 },
+  matriarch: { rate: .35, hurry: .6, swing: .18, heave: .05, breath: .3, roll: .12 },
+  spiderling: { rate: 3.4, hurry: 2.5, swing: .38, heave: .04, breath: 2, roll: .5 },
+} as const
+type Spider = keyof typeof gait
+const isSpider = (species: Species): species is Spider => species in gait
+/** Where each spider's bolts leave its body, between the fangs, in model space. */
+const mouths: Record<Spider, [number, number, number]> = {
+  spitter: [0, -.24, 3.58], jumper: [0, -.71, 3.06], widow: [0, -.72, 3.14],
+  tarantula: [0, -.88, 3.83], matriarch: [0, -.91, 4.14], spiderling: [0, -.72, 3.11],
+}
 
 /** What a route-flying bug is doing. Each stage carries only what is true during it. */
 type Step =
@@ -145,7 +247,8 @@ export class Flock {
 
   /** Holds the lowest free slot for a bug that is about to be created. */
   reserve() {
-    const slot = this.seats.indexOf(null)
+    // A bug killed since the last update still sits in its seat, but the seat is free.
+    const slot = this.seats.findIndex(seat => seat === null || (seat instanceof Raider && !seat.health))
     if (slot < 0) throw new Error('The formation has no free slot; the level needs more than ' + this.seats.length)
     this.seats[slot] = 'reserved'
     return slot
@@ -242,6 +345,15 @@ export class Raider {
   private readonly perch = new Vector3()
   private bank = 0
   private pitch = 0
+  /** A leaping bug's hop, or null for every bug that does not leap. */
+  private leap: Leap | null
+  /** How many leaps it has made: it alternates which side of your path it lands on. */
+  private hops = 0
+  private readonly ahead = new Vector3()
+  private readonly across = new Vector3()
+  /** How far through its walk cycle and its breathing a spider is, in radians: they speed up and slow down smoothly. */
+  private stride = 0
+  private breath = 0
   flash = 0
   readyAt: number
 
@@ -254,7 +366,8 @@ export class Raider {
     this.legs = this.body.children.filter(part => part.name === 'leg')
     this.feelers = this.body.children.filter(part => part.name === 'feeler')
     this.tail = this.body.children.find(part => part.name === 'tail')
-    this.charge = glow(this.body, 0xff7624, species === 'queen' ? 2.5 : 12, [0, -.63, 3.94], 0)
+    this.charge = glow(this.body, 0xff7624, standing[species] === 'boss' ? 2.5 : 12, [0, -.63, 3.94], 0)
+    this.leap = leaps(species) ? { stage: 'perched', until: leaper[species].firstPerch } : null
     this.scale = size[species] * (run ? 1.08 : 1)
     this.radius = this.scale * girth[species]
     this.position = this.body.position.copy(start)
@@ -270,9 +383,23 @@ export class Raider {
     this.body.add(trail)
     this.transit = { trail, axis, offset, landing: time + transitTime }
     this.readyAt = this.transit.landing + .18
+    if (this.leap && leaps(this.species)) this.leap = { stage: 'perched', until: this.transit.landing + leaper[this.species].firstPerch }
   }
 
   get arriving() { return this.transit !== null }
+
+  /** Who picks when its bolts leave. A jumper fires the moment it lands, so it names that moment while it is in the air. */
+  get cue(): Cue {
+    if (!this.leap) return { by: 'barrage' }
+    return { by: 'self', at: this.leap.stage === 'leaping' ? this.leap.until : null }
+  }
+
+  /** World position its bolts leave from: a spider's mouth, or its center. */
+  mouth(out: Vector3) {
+    if (!isSpider(this.species)) return out.copy(this.position)
+    this.body.updateWorldMatrix(true, false)
+    return this.body.localToWorld(out.set(...mouths[this.species]))
+  }
 
   /** World position its attack leaves from: a captor's emitter, or its center. */
   emitter(out: Vector3) {
@@ -302,7 +429,7 @@ export class Raider {
     this.body.rotateX(this.pitch)
     // Legs swing loosely out of step with each other and clutch in for an attack; antennae twitch; the abdomen breathes and curls under.
     const attack = Math.max(charging, this.diving ? 1 : 0)
-    this.legs.forEach((leg, place) => {
+    if (!isSpider(this.species)) this.legs.forEach((leg, place) => {
       leg.rotation.x = .14 * Math.sin(time * 2.6 + this.index * 1.7 + place * 1.3)
       leg.rotation.z = .5 * attack * leg.scale.x
     })
@@ -311,7 +438,8 @@ export class Raider {
       feeler.rotation.z = .1 * Math.sin(time * 1.9 + this.index) * feeler.scale.x
     })
     if (this.tail) this.tail.rotation.x = .07 * Math.sin(time * 2.2 + this.index) + .25 * attack
-    if (this.species === 'wasp' || this.species === 'hornet') {
+    if (isSpider(this.species)) this.scuttle(this.species, time, Number.isFinite(elapsed) ? elapsed : 0, speed, charging, attack, bank)
+    else if (this.species === 'wasp' || this.species === 'hornet') {
       this.body.rotateZ(bank + Math.sin(time * 4.5 + this.index) * .09)
       const beat = Math.sin(time * 32 + this.index)
       const flap = this.species === 'hornet' ? .55 + beat * .25 : .29 + beat * .53
@@ -402,6 +530,89 @@ export class Raider {
     this.charge.material.opacity = Math.max(this.flash, charging, this.diving ? .7 : 0)
   }
 
+  /**
+   * A spider's body language. Its eight legs reach forward and back in a wave that runs from the front pair to
+   * the rear, each side half a step behind the other, quicker the faster it moves. The fangs flex open with the
+   * wind-up and the abdomen swells and settles as it breathes, faster while it charges. On top of that, each
+   * one's own tell. Any part a model lacks is simply not moved.
+   */
+  private scuttle(species: Spider, time: number, elapsed: number, speed: number, charging: number, attack: number, bank: number) {
+    const { rate, hurry, swing, heave, breath, roll } = gait[species]
+    /** How much it walks at all, 0 (legs still) to 1. */
+    let walk = 1
+    /** Legs drawn in under the body (+) or splayed wide (-), and every leg swept back (+) or reaching forward (-). */
+    let clutch = .35 * attack, sweep = 0
+    /** The front pair and the pair behind raised up and forward (-), for a rear. */
+    let front = 0, second = 0
+    /** Body pitch: nose up (-) or down (+). Body roll beyond banking into turns. */
+    let rear = 0, wobble = 0
+    switch (species) {
+      case 'spitter':
+        // Tips its head up and opens wide to spit; tucks its legs in on a dive.
+        rear = -.22 * charging
+        break
+      case 'jumper': {
+        // Dead still on its perch; sinks low on bent legs as it gathers to jump, then springs with its legs
+        // flung back and reaches them forward again to land.
+        const leap = this.leap
+        walk = .15
+        if (leap?.stage === 'crouching') {
+          const gather = MathUtils.clamp(1 - (leap.until - time) / leaper.jumper.crouch, 0, 1)
+          clutch = .7 * gather
+          rear = .3 * gather
+          walk = 0
+        } else if (leap?.stage === 'leaping') {
+          const flown = MathUtils.clamp((time - leap.began) / (leap.until - leap.began), 0, 1)
+          sweep = 1.1 * (1 - 2 * flown)
+          clutch = -.25
+          rear = -.3 * (1 - flown)
+          walk = 0
+        }
+        break
+      }
+      case 'widow':
+        // Utterly still while it spins its thread, legs spread wide.
+        this.braced = charging > 0
+        walk = 1 - charging
+        clutch = -.35 * charging
+        break
+      case 'tarantula':
+        // Rears up on its back legs, front legs raised high: the warning that the pinwheel is coming.
+        this.braced = charging > 0
+        rear = -.6 * charging
+        front = -1.35 * charging
+        second = -.55 * charging
+        walk = 1 - .6 * charging
+        break
+      case 'matriarch':
+        // Slow and heavy: a deep sway, and a ponderous lift as she gathers.
+        wobble = Math.sin(time * .5) * .05
+        rear = -.15 * charging
+        break
+      case 'spiderling':
+        // Skittering: a fast nervous jitter on top of its scuttle.
+        wobble = Math.sin(time * 23 + this.index * 3.1) * .06
+        break
+      default:
+        species satisfies never
+    }
+    this.body.rotateZ(bank * roll + wobble)
+    this.body.rotateX(rear)
+    this.stride += elapsed * tau * (rate + hurry * speed / 100) * walk
+    this.legs.forEach((leg, place) => {
+      const pair = place >> 1
+      const phase = this.stride - pair * Math.PI / 2 + (place & 1) * Math.PI + this.index
+      const raise = pair === 0 ? front : pair === 1 ? second : 0
+      leg.rotation.x = swing * walk * Math.sin(phase) + sweep + raise
+      // Each leg lifts a little as it swings forward, and a raised leg splays out.
+      leg.rotation.z = (clutch - .1 * walk * Math.max(0, Math.cos(phase)) + .3 * raise) * leg.scale.x
+    })
+    const twitch = Math.max(0, Math.sin(time * 4.3 + this.index)) ** 6
+    for (const jaw of this.jaws) jaw.rotation.z = (.08 + twitch * .15 + charging * .55) * jaw.scale.x
+    this.breath += elapsed * tau * breath * (1 + 2 * charging)
+    this.tail?.scale.setScalar(1 + heave * (.5 + .5 * Math.sin(this.breath)) + .05 * charging)
+  }
+
   idle(time: number, eye: Vector3) {
     if (this.run) this.run.rest(time, this.position)
     else this.position.y = this.start.y + 1.45 * Math.sin(time * .83 + this.index)
@@ -424,7 +635,7 @@ export class Raider {
   /** Health left, from 1 (unhurt) to 0. */
   get vigor() { return this.integrity / durability[this.species] }
   /** A boss: it does not lose wings to hits, cannot be killed outright by a drill, and is solid to fly into. */
-  get tough() { return this.species === 'queen' }
+  get tough() { return standing[this.species] === 'boss' }
   /** Its formation slot number, for bugs that have one. */
   get slot() { return this.run?.slot ?? -1 }
 
@@ -472,6 +683,23 @@ export class Raider {
       goal = this.run.steer(time, position, velocity, delta, this.goal)
       pace = this.run.pace
       this.near = goal !== null && goal.distanceToSquared(position) < 900
+    } else if (this.leap && leaps(this.species)) {
+      // Sits dead still, crouches, springs in an arc to a new perch beside your path, and sits again.
+      const rules = leaper[this.species]
+      const before = this.leap
+      const choosing = before.stage !== 'leaping' && time >= before.until
+      const perch = choosing ? this.choosePerch(pilot, obstacles, rules) : null
+      const state = this.leap = spring(before, { time, position, perch, stopped: this.bumped }, rules)
+      if (state.stage === 'leaping') {
+        if (before.stage !== 'leaping') this.hops++
+        // Off the ground fast, settling into the landing.
+        const flown = MathUtils.clamp((time - state.began) / (state.until - state.began), 0, 1)
+        const eased = 1 - (1 - flown) ** 2
+        this.goal.lerpVectors(state.from, state.to, eased).addScaledVector(upright, state.height * 4 * eased * (1 - eased))
+        velocity.subVectors(this.goal, position).multiplyScalar(1 / delta)
+      } else velocity.multiplyScalar(Math.exp(-delta * 10))
+      goal = null
+      pace = 0
     } else if (this.species === 'dragonfly') {
       // Dashes to a spot near where you are heading, hangs there dead still, then dashes again.
       if (time >= this.dartAt) {
@@ -518,6 +746,27 @@ export class Raider {
     right.set(right.z, 0, -right.x).normalize()
     this.bank = MathUtils.damp(this.bank, MathUtils.clamp(-velocity.dot(right) * .008, -.83, .83), 6, delta)
     this.pitch = MathUtils.damp(this.pitch, MathUtils.clamp(-velocity.y * .003, -.29, .29), 5, delta)
+  }
+
+  /**
+   * Where a leaper would land if it sprang now: `range` from where you will be shortly, square off to one side
+   * of the way you are heading, a little above or below. It alternates sides and takes the other one when the
+   * first is walled off. Null when you are dead or both sides are blocked.
+   */
+  private choosePerch(pilot: Flight, obstacles: Obstacles, rules: typeof leaper[Leaper]) {
+    if (!pilot.lives) return null
+    const ahead = this.ahead.copy(pilot.position).addScaledVector(pilot.velocity, rules.lead)
+    const heading = pilot.velocity.lengthSq() > 900 ? pilot.velocity : pilot.forward
+    const across = this.across.crossVectors(heading, upright)
+    if (across.lengthSq() < .01) across.set(1, 0, 0)
+    across.normalize()
+    const tilt = .35 * Math.sin(this.hops * 2.3 + this.index)
+    const first = this.hops % 2 ? 1 : -1
+    for (const hand of [first, -first]) {
+      const out = new Vector3().copy(across).multiplyScalar(hand * Math.cos(tilt)).addScaledVector(upright, Math.sin(tilt))
+      if (obstacles.distance(ahead, out, rules.range) >= rules.range - 2) return out.multiplyScalar(rules.range).add(ahead)
+    }
+    return null
   }
 
   dispose() {

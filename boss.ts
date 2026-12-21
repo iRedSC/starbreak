@@ -5,10 +5,50 @@ import { glow, queenEyes } from './models'
 import { hauler, type Obstacles } from './orbit'
 import type { Rockets } from './rockets'
 import type { Raider } from './swarm'
+import type { Snares } from './snare'
 import type { Sound } from './sound'
 import type { Barrage } from './volley'
+import type { Wreckage } from './wreckage'
 
 const { Vector3 } = THREE
+
+/** Everything a boss's conductor works with, fixed for the whole fight. */
+export type Kit = {
+  /** Where her own effects go. */
+  group: THREE.Group
+  /** Where she hovers, in the landmark's space. */
+  anchor: Point
+  /** One beat of the level's music, in seconds. */
+  beatLength: number
+  obstacles: Obstacles
+  sound: Sound
+  barrage: Barrage
+  rockets: Rockets
+  snares: Snares
+  effects: Wreckage
+  /** A new drone bursts out at `at` and flies to a free place in the dance. Returns whether there was room for it. */
+  hatch: (at: THREE.Vector3) => boolean
+}
+
+/** What a slam does around an orb: bugs inside `hurt` take a hit, and shots inside `clear` are erased. */
+export type Shock = { center: THREE.Vector3, hurt: number, clear: number }
+
+/** What every boss offers the fight around her, whoever she is. */
+export interface Conductor {
+  /** Her body in the swarm. */
+  readonly raider: Raider
+  /** Her health, from 1 to 0. */
+  readonly vigor: number
+  update(time: number, beat: number, enemies: readonly Raider[], pilot: Flight): void
+  /** The nearest thing of hers a shot along `path` would burst within `reach`, burst on the spot. Returns how far along it was, or null. */
+  shootDown(path: THREE.Ray, reach: number, pad: number): number | null
+  /** A slam went off: whatever of hers it reaches is torn apart, visibly. */
+  shock(shock: Shock): void
+  /** She has fallen: everything of hers still out there goes with her, visibly. */
+  fall(): void
+  /** The level is over: take everything of hers out of the scene, silently. */
+  dispose(): void
+}
 
 /** The fight escalates twice, as her health passes these marks. */
 type Phase = 0 | 1 | 2
@@ -51,7 +91,7 @@ type Launch = { at: number, eye: 0 | 1, around: number }
  * Conducts the boss fight: flies the queen, fires seeker pods from her eyes, and has her drones shoot in
  * sweeps. Everything is scheduled on the beat of the level's music.
  */
-export class Boss {
+export class Boss implements Conductor {
   private shots: Shot[] = []
   private launches: Launch[] = []
   private lastBeat = -1
@@ -65,12 +105,19 @@ export class Boss {
   private eye = new Vector3()
   private side = new Vector3()
 
-  /** `anchor` is where she hovers, in the landmark's space. `beatLength` is one beat of the level's music in seconds. */
-  constructor(private group: THREE.Group, readonly queen: Raider, private anchor: Point, private beatLength: number) {
-    this.eyes = [glow(group, 0xff2030, 1, [0, 0, 0], 0), glow(group, 0xff2030, 1, [0, 0, 0], 0)]
+  private group: THREE.Group
+  private anchor: Point
+  private beatLength: number
+
+  constructor(readonly queen: Raider, private kit: Kit) {
+    this.group = kit.group
+    this.anchor = kit.anchor
+    this.beatLength = kit.beatLength
+    this.eyes = [glow(this.group, 0xff2030, 1, [0, 0, 0], 0), glow(this.group, 0xff2030, 1, [0, 0, 0], 0)]
     queen.station = this.hover(0, this.station).clone()
   }
 
+  get raider() { return this.queen }
   /** Her health, from 1 to 0. */
   get vigor() { return this.queen.vigor }
 
@@ -107,8 +154,9 @@ export class Boss {
     return heading.transformDirection(this.queen.body.matrixWorld)
   }
 
-  update(time: number, beat: number, enemies: readonly Raider[], pilot: Flight, obstacles: Obstacles, sound: Sound, barrage: Barrage, rockets: Rockets) {
+  update(time: number, beat: number, enemies: readonly Raider[], pilot: Flight) {
     const { queen } = this
+    const { obstacles, sound, barrage, rockets } = this.kit
     queen.station = this.hover(beat, this.station)
     const phase = phaseAt(queen.vigor)
     if (phase !== this.phase) {
@@ -188,6 +236,13 @@ export class Boss {
       this.shots.push({ at: time + warning + turn * this.beatLength / 4, drone, aim })
     }
   }
+
+  /** Her pods are shot down by the fight itself; she has nothing else to burst. */
+  shootDown() { return null }
+  /** A slam's clearing of her pods and drones' bolts is done by the fight itself. */
+  shock() {}
+  /** Her pods and bolts are cleared by the fight itself. */
+  fall() { this.dispose() }
 
   dispose() {
     for (const sprite of this.eyes) {

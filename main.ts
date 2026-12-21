@@ -102,14 +102,18 @@ function enter(index: number, score: number, life?: LifeState) {
 }
 
 // The picker lives in the pause dialog.
-const levelButtons = ['levels-menu'].flatMap(place => levels.map((level, index) => {
-  const button = element(place).appendChild(document.createElement('button'))
+// One row per zone: a zone ends with its boss.
+let zoneRow: HTMLElement | null = null
+const levelButtons = levels.map((level, index) => {
+  zoneRow ??= element('levels-menu').appendChild(document.createElement('div'))
+  const button = zoneRow.appendChild(document.createElement('button'))
+  if (level.boss) zoneRow = null
   button.textContent = String(index + 1)
   button.title = `${level.name} (${index + 1})`
   button.setAttribute('aria-label', `Level ${index + 1}: ${level.name}`)
   button.onclick = () => pick(index)
   return { button, index }
-}))
+})
 
 /** Lights the current level's button, locks the ones not reached yet, and keeps the address pointing at the current level so a reload stays on it. */
 function markLevel() {
@@ -235,7 +239,8 @@ window.addEventListener('keydown', event => {
   if (event.repeat) return
   if (key === 'KeyM') return toggleMute()
   // Number keys pick a level from any screen except mid-flight, where they sit too close to the flight keys.
-  const picked = /^Digit[1-9]$/.test(key) ? Number(key.slice(5)) - 1 : -1
+  // 1 to 9 pick those levels; 0 picks the tenth.
+  const picked = /^Digit\d$/.test(key) ? (Number(key.slice(5)) + 9) % 10 : -1
   if (picked >= 0 && picked < levels.length && mode !== 'flying' && mode !== 'cleared' && mode !== 'jumping') return pick(picked)
   if (mode === 'lost' || mode === 'won' || mode === 'jumping') return
   if (mode === 'cleared') {

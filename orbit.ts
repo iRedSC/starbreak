@@ -28,7 +28,8 @@ const stationFrame = tilt.clone().scale(new Vector3().setScalar(stationScale)).s
 const tau = Math.PI * 2
 
 export class Obstacles {
-  readonly relays: THREE.Vector3[] = []
+  /** Orbs: where each one's centre is and which way it faces out from its mount, in world space. */
+  readonly relays: { center: THREE.Vector3, facing: THREE.Vector3 }[] = []
   private boxes: { inverse: THREE.Matrix4; rotation: THREE.Quaternion; bounds: THREE.Box3 }[] = []
   private rocks: THREE.Sphere[] = []
   private local = new Vector3()
@@ -43,6 +44,11 @@ export class Obstacles {
     const extent = new Vector3(width, height, depth).multiply(scale).multiplyScalar(.5)
     const bounds = new THREE.Box3(extent.clone().negate(), extent)
     this.boxes.push({ bounds, inverse: new Matrix4().makeRotationFromQuaternion(rotation).setPosition(center).invert(), rotation })
+  }
+
+  /** How many solid rocks there are; each one is tested by every ray and every push. */
+  get rockCount() {
+    return this.rocks.length
   }
 
   /** The returned sphere is live: moving its center moves the collision. */
@@ -156,7 +162,156 @@ function recede(group: THREE.Object3D) {
 
 const haze = new THREE.Color(0x18213d)
 
-function space(random: () => number) {
+/** A seeded generator of its own, so new scenery never shifts what the shared one hands everything older. */
+function seeded(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let mix = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    mix = (mix + Math.imul(mix ^ (mix >>> 7), 61 | mix)) ^ mix
+    return ((mix ^ (mix >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** Width of the planet picture, in sky units. */
+const planetWidth = 2100 * planetRange / 1590
+/** Where the globe sits in the planet picture and how big it is, as fractions of the picture's width (measured from the image). */
+const globe = { x: .0039, y: -.0036, radius: .4004 }
+
+/**
+ * The planet's ring, measured in the planet's radius, drawn flat in the planet picture's plane. It is worked out
+ * as a real ring around a real ball (x right, y up, z toward you) so the near half crosses in front of the
+ * globe, the far half slips behind it, and the globe's shadow falls across it where the sunlight says it should.
+ */
+export const ring = {
+  /** Where the ring starts and ends, out from the planet's centre. */
+  inner: 1.26,
+  outer: 1.98,
+  /** How open the ring looks: 0 is edge on, 1 face on. */
+  open: .29,
+  /** Which way the ring's long axis runs, in radians from level; negative dips its right end. */
+  tilt: -.4,
+  /** True when the near half crosses the globe's upper face, so you see the ring from a little below. */
+  nearUp: true,
+}
+/** Where the planet's sunlight comes from, in the same frame: low on the right and from behind, matching the painted crescent. */
+const sunward = new Vector3(.63, -.63, -.45).normalize()
+/** The sunlight on the ring's face, in linear red, green, blue: warm like the planet's lit crescent, and dim because it lands at a low angle. */
+const ringGlow = new THREE.Color(.5, .4, .31)
+/** How much light reaches ring inside the globe's shadow: a little, bounced off the planet. */
+const ringShadowLight = .1
+/** How soft the shadow's edge is, in planet radii. */
+const ringShadowEdge = .05
+
+const ringAxes = () => {
+  const along = new Vector3(Math.cos(ring.tilt), Math.sin(ring.tilt), 0)
+  const across = new Vector3(-Math.sin(ring.tilt), Math.cos(ring.tilt), 0)
+  const depth = Math.sqrt(1 - ring.open * ring.open) * (ring.nearUp ? 1 : -1)
+  // The second in-plane direction: it shows on screen as `open` times `across`, and leans toward you by `depth`.
+  const lean = across.clone().multiplyScalar(ring.open).setZ(depth)
+  return { along, across, lean }
+}
+
+/** Light on the ring at `angle` around it and `radius` out, from 0 in the globe's shadow to 1 in full sun. */
+export function ringShade(angle: number, radius: number) {
+  const { along, lean } = ringAxes()
+  const point = along.multiplyScalar(Math.cos(angle) * radius).addScaledVector(lean, Math.sin(angle) * radius)
+  const toward = point.dot(sunward)
+  if (toward >= 0) return 1
+  const fromAxis = Math.sqrt(Math.max(0, point.lengthSq() - toward * toward))
+  return ringShadowLight + (1 - ringShadowLight) * MathUtils.smoothstep(fromAxis, 1 - ringShadowEdge, 1 + ringShadowEdge)
+}
+
+/**
+ * The ring's colour and thickness from its inner edge (first texel) to its outer edge, as sRGB red, green, blue
+ * and opacity from 0 to 1: a faint dusty inner ring, a broad bright ring of ice, a wide dark gap, a rockier
+ * outer ring split by a narrow gap, and one thin bright ringlet on the very edge.
+ */
+export function ringProfile(size = 1024) {
+  const random = seeded(2718)
+  const ripples = Array.from({ length: 56 }, () => ({ frequency: 30 + random() * 420, phase: random() * tau, weight: .2 + random() ** 2 }))
+  const total = ripples.reduce((sum, { weight }) => sum + weight, 0)
+  const ice = new THREE.Color(.96, .88, .75), rust = new THREE.Color(.66, .4, .29), soot = new THREE.Color(.4, .29, .27)
+  const band = (at: number, from: number, to: number, soft: number) => MathUtils.smoothstep(at, from - soft, from + soft) * (1 - MathUtils.smoothstep(at, to - soft, to + soft))
+  const texels = new Float32Array(size * 4)
+  const color = new THREE.Color()
+  for (let index = 0; index < size; index++) {
+    const at = (index + .5) / size
+    let ripple = 0
+    for (const { frequency, phase, weight } of ripples) ripple += weight * Math.sin(at * frequency + phase)
+    ripple = ripple / total * 2.6
+    const faint = band(at, .02, .2, .02), broad = band(at, .2, .56, .008), outer = band(at, .61, .9, .005), edge = band(at, .945, .958, .003)
+    const split = 1 - .96 * band(at, .806, .816, .002)
+    // The broad ring thickens toward its outer half, the way the brightest rings do.
+    const thick = .2 * faint + broad * (.72 + .26 * MathUtils.smoothstep(at, .24, .45)) + .6 * outer * split + .72 * edge
+    const opacity = MathUtils.clamp(thick * (1 + .42 * ripple), 0, 1)
+    const icy = MathUtils.clamp(broad * .78 + outer * .3 + edge * .8 + .55 * ripple, 0, 1)
+    color.copy(rust).lerp(soot, faint).lerp(ice, icy)
+    texels.set([color.r, color.g, color.b, opacity], index * 4)
+  }
+  return texels
+}
+
+let ringMap: THREE.CanvasTexture | null = null
+/** The ring's banding as a texture, painted once and shared by every level. */
+function ringTexture() {
+  if (ringMap) return ringMap
+  const texels = ringProfile()
+  const size = texels.length / 4
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = 1
+  const context = canvas.getContext('2d')!
+  const image = context.createImageData(size, 1)
+  for (let index = 0; index < texels.length; index++) image.data[index] = Math.round(texels[index] * 255)
+  context.putImageData(image, 0, 0)
+  ringMap = new THREE.CanvasTexture(canvas)
+  ringMap.colorSpace = THREE.SRGBColorSpace
+  ringMap.wrapS = ringMap.wrapT = THREE.ClampToEdgeWrapping
+  return ringMap
+}
+
+/**
+ * Half the ring, laid flat in the planet picture's plane in sky units: the near half draws after the globe and
+ * crosses in front of it, the far half draws before it and disappears behind it. The globe's shadow is baked in.
+ */
+function ringHalf(near: boolean) {
+  const { along, across } = ringAxes()
+  const unit = globe.radius * planetWidth
+  const center = new Vector3(globe.x * planetWidth, globe.y * planetWidth, 0)
+  const arcs = 360, rings = 40
+  const positions: number[] = [], coords: number[] = [], shades: number[] = [], indices: number[] = []
+  const place = new Vector3()
+  for (let arc = 0; arc <= arcs; arc++) {
+    // From 0 to π the ring leans the way `nearUp` says, so that half is the near one when it leans toward you.
+    const angle = (near === ring.nearUp ? 0 : Math.PI) + Math.PI * arc / arcs
+    for (let step = 0; step <= rings; step++) {
+      const reach = ring.inner + (ring.outer - ring.inner) * step / rings
+      place.copy(center).addScaledVector(along, Math.cos(angle) * reach * unit).addScaledVector(across, Math.sin(angle) * reach * unit * ring.open)
+      positions.push(place.x, place.y, place.z)
+      coords.push(step / rings, .5)
+      const light = ringShade(angle, reach)
+      shades.push(light, light, light)
+      if (arc && step) {
+        const corner = arc * (rings + 1) + step
+        indices.push(corner - rings - 2, corner - 1, corner, corner - rings - 2, corner, corner - rings - 1)
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2))
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3))
+  geometry.setIndex(indices)
+  const material = new THREE.MeshBasicMaterial({
+    map: ringTexture(), color: ringGlow, vertexColors: true,
+    transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide,
+  })
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.renderOrder = near ? -1.5 : -2.5
+  return mesh
+}
+
+function space(random: () => number, level: Level) {
   const sky = new THREE.Group()
   const texture = (path: string) => {
     const image = new THREE.TextureLoader().load(path)
@@ -181,12 +336,14 @@ function space(random: () => number) {
   const pinpoints = new THREE.Points(stars, new THREE.PointsMaterial({ size: 1.25, sizeAttenuation: false, fog: false, depthWrite: false, color: 0xb4dfff, vertexColors: true }))
   pinpoints.renderOrder = -3
   sky.add(pinpoints)
-  // The planet sits far beyond the station so the station always draws in front of it.
-  const planet = new THREE.Mesh(new THREE.PlaneGeometry(2100, 2100).scale(planetRange / 1590, planetRange / 1590, 1), texture('/aurelia.webp'))
-  planet.position.set(-.96, .61, -1).setLength(planetRange)
+  // The planet sits far beyond the station so the station always draws in front of it. A bigger planet is
+  // brought closer rather than enlarged, which looks the same and keeps its ring well inside the camera's reach.
+  const planet = new THREE.Mesh(new THREE.PlaneGeometry(planetWidth, planetWidth), texture('/aurelia.webp'))
+  planet.position.set(-.96, .61, -1).setLength(planetRange / (level.planet ?? 1))
   planet.lookAt(0, 0, 0)
   planet.material.transparent = true
   planet.renderOrder = -2
+  planet.add(ringHalf(false), ringHalf(true))
   sky.add(planet)
   return sky
 }
@@ -381,14 +538,14 @@ const parked: { offset: [number, number, number], heading: number, size: number 
 
 /** The landmark you fight around, solid, plus freighters parked out by the station. */
 function buildShips(level: Level, world: THREE.Group, sky: THREE.Group | null, obstacles: Obstacles, landmark: Solids) {
-  const { model, colliders, rocks = [] } = level.landmark()
+  const { model, colliders, rocks = [], orbs = [] } = level.landmark()
   model.applyMatrix4(hauler)
   world.add(model)
   landmark.colliders = colliders
   landmark.rocks = rocks
   for (const { center, radius } of rocks) obstacles.rock(new Vector3(...center).applyMatrix4(hauler), radius)
-  // Orbs float where the level puts them, in the landmark's space.
-  for (const orb of level.orbs ?? []) obstacles.relays.push(new Vector3(...orb).applyMatrix4(hauler))
+  // Orbs sit on the mounts the landmark was built with.
+  for (const { at, facing } of orbs) obstacles.relays.push({ center: new Vector3(...at).applyMatrix4(hauler), facing: new Vector3(...facing).transformDirection(hauler) })
   for (const { center, size, spin } of colliders) {
     const frame = hauler.clone().multiply(new Matrix4().makeTranslation(...center))
     if (spin) frame.multiply(new Matrix4().makeRotationX(spin))
@@ -406,12 +563,135 @@ function buildShips(level: Level, world: THREE.Group, sky: THREE.Group | null, o
   }
 }
 
+/** A lumpy, slightly squashed rock of about `radius`. The same radius always gives the same shape. */
+function lump(radius: number) {
+  const rock = new THREE.IcosahedronGeometry(radius, radius > 8 ? 1 : 0)
+  const vertices = rock.getAttribute('position')
+  const point = new Vector3()
+  for (let index = 0; index < vertices.count; index++) {
+    point.fromBufferAttribute(vertices, index)
+    point.multiplyScalar(.98 + Math.sin(point.x * 1.7 + point.y * 3 + point.z) * .17)
+    vertices.setXYZ(index, point.x, point.y * .86, point.z)
+  }
+  return rock
+}
+
+/** Loose rock no more than this past the turn-back distance is solid; farther out it is scenery you can only see. */
+const solidMargin = 90
+/** The most solid rocks a level may hold, counting the landmark's and the drifting ones: every shot and flight path tests each, many times a frame. */
+const solidBudget = 700
+/** Half the asteroid belt's thickness: rock thins out above and below its middle. */
+const beltDepth = 560
+/** How far past the turn-back distance the belt's loose rock carries on, by which point the haze has swallowed it. */
+const beltFar = 1500
+/** The belt's middle, tipped the way the loose rock around the freighter lane already lies. */
+const beltUp = new Vector3(-.31, 1, 0).normalize()
+/** The drifting asteroids' radii in the belt: more of them, and bigger, than the usual three. */
+const beltDrift = [44, 62, 34, 88, 50, 72, 38]
+/** Solid rocks added per step of `rubble` above 1, and scenery rocks beyond reach. */
+const beltSolids = 220
+const beltScenery = 1500
+const rockColors = [0x635775, 0x47425a, 0x564a5e]
+
+/** A point in the belt between `near` and `far` from the arena center, most often near the belt's middle. */
+function inBelt(random: () => number, near: number, far: number, out: THREE.Vector3) {
+  const across = new Vector3(1, 0, 0).projectOnPlane(beltUp).normalize(), along = new Vector3().crossVectors(beltUp, across)
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const angle = random() * tau, lean = random() * 2 - 1
+    // Even across the band of the belt's disc that can reach the shell.
+    const spread = Math.sqrt(MathUtils.lerp(Math.max(0, near * near - beltDepth * beltDepth), far * far, random()))
+    out.copy(arena).addScaledVector(across, Math.cos(angle) * spread).addScaledVector(along, Math.sin(angle) * spread)
+      .addScaledVector(beltUp, beltDepth * Math.sign(lean) * Math.abs(lean) ** 1.6)
+    const distance = out.distanceTo(arena)
+    if (distance >= near && distance <= far) return true
+  }
+  return false
+}
+
+/**
+ * The asteroid belt around the fight: solid rock from the edge of the landmark's clearance out to just past where
+ * you can fly, then scenery rock on into the haze. A separate seeded generator keeps older scenery exactly as it was.
+ */
+function fillBelt(belt: Hull, obstacles: Obstacles, { rubble, range, clearance, solids, insideHub }: {
+  rubble: number, range: number, clearance: number, solids: number, insideHub: (point: THREE.Vector3) => boolean
+}) {
+  const random = seeded(4417)
+  const solidReach = range + solidMargin
+  const center = new Vector3()
+  const place = (radius: number, near: number, far: number, solid: boolean) => {
+    if (!inBelt(random, near + radius, far + radius, center) || insideHub(center)) return
+    const transform = new Matrix4().makeRotationFromEuler(new THREE.Euler(random() * tau, random() * tau, random() * tau)).setPosition(center)
+    belt.geometry(lump(radius), rockColors[Math.floor(random() * rockColors.length)], transform)
+    if (solid) obstacles.rock(center.clone(), radius)
+  }
+  const solid = Math.max(0, Math.min(Math.round(beltSolids * (rubble - 1)), solidBudget - solids))
+  for (let index = 0; index < solid; index++) {
+    // Mostly gravel and boulders, with a big piece every so often.
+    place(index % 9 ? 2 + random() ** 3.4 * 44 : 28 + random() * 46, clearance, solidReach, true)
+  }
+  const scenery = Math.round(beltScenery * (rubble - 1))
+  for (let index = 0; index < scenery; index++) {
+    place(index % 7 ? 3 + random() ** 3 * 52 : 40 + random() * 70, solidReach, range + beltFar, false)
+  }
+}
+
+/** Where the belt's far rubble starts and ends, in sky units: past the haze, and well short of the planet. */
+const bandNear = 2600
+const bandFar = 14000
+/** Rocks and specks of dust in the far band, per step of `rubble` above 1. */
+const bandRocks = 1600
+const bandDust = 9000
+
+/**
+ * The belt seen from inside: a band of rubble right around the sky, broad overhead and narrowing to a thread at
+ * the horizon, so it reads as a belt running into the distance and not a cloud around the fight. It hangs in the
+ * sky like the station, so it never shifts as you fly; nearer belt rock in the world covers the join.
+ */
+function beltBand(rubble: number) {
+  const random = seeded(9091)
+  const band = new THREE.Group()
+  const across = new Vector3(1, 0, 0).projectOnPlane(beltUp).normalize(), along = new Vector3().crossVectors(beltUp, across)
+  const place = (out: THREE.Vector3) => {
+    const angle = random() * tau, lean = random() * 2 - 1
+    const distance = Math.sqrt(MathUtils.lerp(bandNear * bandNear, bandFar * bandFar, random()))
+    out.copy(across).multiplyScalar(Math.cos(angle) * distance).addScaledVector(along, Math.sin(angle) * distance)
+      .addScaledVector(beltUp, beltDepth * Math.sign(lean) * Math.abs(lean) ** 1.6)
+    // Farther rubble sinks into the haze.
+    return MathUtils.smoothstep(distance, bandNear, bandFar)
+  }
+  const hull = new Hull()
+  const center = new Vector3(), tint = new THREE.Color()
+  for (let index = 0; index < Math.round(bandRocks * (rubble - 1)); index++) {
+    const fade = place(center)
+    const radius = center.length() * (.0014 + random() ** 3 * .006)
+    const transform = new Matrix4().makeRotationFromEuler(new THREE.Euler(random() * tau, random() * tau, random() * tau)).setPosition(center)
+    tint.set(rockColors[Math.floor(random() * rockColors.length)]).multiplyScalar(.32).lerp(haze, .3 + .55 * fade)
+    hull.geometry(new THREE.IcosahedronGeometry(radius, 0), tint.getHex(), transform)
+  }
+  band.add(hull.build(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, fog: false, emissive: haze })))
+  const dust = Math.round(bandDust * (rubble - 1))
+  const specks = new Float32Array(dust * 3), shades = new Float32Array(dust * 3)
+  for (let index = 0; index < dust; index++) {
+    const fade = place(center)
+    center.toArray(specks, index * 3)
+    tint.setRGB(.42, .36, .38).multiplyScalar(.5 + random() * .7).lerp(haze, .2 + .6 * fade).toArray(shades, index * 3)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(specks, 3))
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3))
+  // Drawn after the planet and its ring, since all of it is nearer.
+  const points = new THREE.Points(geometry, new THREE.PointsMaterial({ size: 1.3, sizeAttenuation: false, vertexColors: true, fog: false, transparent: true, depthWrite: false }))
+  points.renderOrder = -1
+  band.add(points)
+  return band
+}
+
 /** Builds one level's whole world into `scene`. Call `dispose` before building the next. */
 export function buildLevel(scene: THREE.Scene, level: Level) {
   MathUtils.seededRandom(814)
   const random = () => MathUtils.seededRandom()
   const obstacles = new Obstacles()
-  const sky = space(random)
+  const sky = space(random, level)
   const world = new THREE.Group()
   scene.add(sky, world)
   scene.fog = new THREE.FogExp2(0x283966, level.haze ?? .00105)
@@ -460,29 +740,30 @@ export function buildLevel(scene: THREE.Scene, level: Level) {
     return probe.x < -level.dock.depth + 60 && Math.hypot(probe.y, probe.z) < level.dock.hub + 80
   }
   const stone = (center: THREE.Vector3, radius: number) => {
-    const rock = new THREE.IcosahedronGeometry(radius, radius > 8 ? 1 : 0)
-    const vertices = rock.getAttribute('position')
-    const point = new Vector3()
-    for (let index = 0; index < vertices.count; index++) {
-      point.fromBufferAttribute(vertices, index)
-      point.multiplyScalar(.98 + Math.sin(point.x * 1.7 + point.y * 3 + point.z) * .17)
-      vertices.setXYZ(index, point.x, point.y * .86, point.z)
-    }
     const transform = new Matrix4().makeRotationZ(random() * tau).setPosition(center)
-    belt.geometry(rock, random() > .6 ? 0x635775 : 0x47425a, transform)
+    belt.geometry(lump(radius), random() > .6 ? 0x635775 : 0x47425a, transform)
     obstacles.rock(center, radius)
   }
-  stone(new Vector3(-81, -24, -101), 13)
-  stone(new Vector3(48, -24, -58), 6)
+  // Two stones placed by hand near the fight in zone 1, left out in the belt, where the landmark sprawls over them.
+  for (const [center, radius] of [[new Vector3(-81, -24, -101), 13], [new Vector3(48, -24, -58), 6]] as const) {
+    if ((level.rubble ?? 1) <= 1 || center.distanceTo(arena) > clearance) stone(center, radius)
+  }
   for (let index = 0; index < 640; index++) {
     const angle = random() * tau, radius = 320 + random() * 540
     const center = new Vector3(Math.cos(angle) * radius, (random() - .5) * 340, Math.sin(angle) * radius)
     center.y += center.x * .31 - 52
     if (center.distanceTo(arena) > clearance && !insideHub(center)) stone(center, 1.2 + random() ** 5 * 24)
   }
+  const range = level.range ?? 780, rubble = level.rubble ?? 1
+  // In the belt, more asteroids drift through and they are bigger.
+  const drifting = rubble > 1 ? beltDrift.slice(0, Math.min(beltDrift.length, 3 + Math.round(2 * (rubble - 1)))) : undefined
+  if (rubble > 1) {
+    fillBelt(belt, obstacles, { rubble, range, clearance, solids: obstacles.rockCount + (drifting?.length ?? 0), insideHub })
+    sky.add(beltBand(rubble))
+  }
   world.add(belt.build())
   // Asteroids steer clear of a sphere around the landmark, whatever its shape. None drift past the station itself.
-  const drift = level.dock ? null : new Drift(world, obstacles, random, new THREE.Sphere(arena, reach + 25))
+  const drift = level.dock ? null : new Drift(world, obstacles, random, new THREE.Sphere(arena, reach + 25), { sizes: drifting, range })
   /** Everything in the level that moves on its own: asteroids, the station's turn, shuttle traffic. */
   const scenery = {
     update(delta: number) {

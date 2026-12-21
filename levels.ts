@@ -6,6 +6,11 @@ import { Vector3 } from 'three'
 import type { Choreography, Point } from './choreography'
 import { stationMouth } from './mouth'
 import type { Species } from './swarm'
+import { rigStage } from './rigStage'
+import { fleetStage } from './fleetStage'
+import { cruiserStage } from './cruiserStage'
+import { colonyStage } from './colonyStage'
+import { nestStage } from './nestStage'
 
 /** The box a landmark fits inside, in its own space. */
 type Envelope = { x: number, bottom: number, top: number, z: number }
@@ -35,8 +40,6 @@ export type Level = {
   tempo?: { bpm: number, first: number }
   /** A boss fight: she hovers at `anchor`, in the landmark's space, and the waves repeat until she falls. */
   boss?: { kind: 'queen' | 'matriarch', anchor: Point }
-  /** Orbs to slam into, in the landmark's space. Left out, none. */
-  orbs?: readonly Point[]
   /** How many times larger the planet hangs in the sky than it does from the freighter lane. Left out, 1. */
   planet?: number
   /** How many times thicker the loose rock around the fight is. Left out, 1; above 1 you are in the asteroid belt. */
@@ -281,4 +284,10 @@ export const levels: readonly Level[] = [
       ['midge', 'midge', 'midge', 'midge', 'midge', 'midge', 'midge', 'midge'],
     ],
   },
+  // Zone 2, the asteroid belt: spider-like bugs, orbs mounted on every landmark.
+  rigStage,
+  fleetStage,
+  cruiserStage,
+  colonyStage,
+  nestStage,
 ]

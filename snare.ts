@@ -54,7 +54,8 @@ const web = new THREE.Mesh(
 web.add(new THREE.Mesh(new THREE.IcosahedronGeometry(.45, 0), new THREE.MeshBasicMaterial({ color: 0xf4ffd9, fog: false })))
 glow(web, 0x9dff3c, 3.4, [0, 0, 0], .55)
 
-type Snare = { mesh: THREE.Object3D, velocity: THREE.Vector3, age: number, owner: Raider }
+/** `life` is how many seconds it flies before it comes apart. */
+type Snare = { mesh: THREE.Object3D, velocity: THREE.Vector3, age: number, owner: Raider, life: number }
 
 /**
  * Runs every weaver's wind-up and throw, and flies the snares. A snare does no damage: it webs your
@@ -70,18 +71,37 @@ export class Snares {
 
   constructor(private group: THREE.Group) {}
 
-  /** Call when a weaver dies: its snares in flight die with it. */
+  /** Call when a bug dies: its snares in flight die with it. */
   release(enemy: Raider) {
-    if (!this.looms.delete(enemy)) return
-    this.clear(enemy)
-  }
-
-  private clear(owner: Raider) {
+    this.looms.delete(enemy)
     this.snares = this.snares.filter(snare => {
-      if (snare.owner !== owner) return true
+      if (snare.owner !== enemy) return true
       this.group.remove(snare.mesh)
       return false
     })
+  }
+
+  /** Tears apart every snare within `radius` of `center`, and returns where each one was. */
+  clear(center: THREE.Vector3, radius: number) {
+    const torn: THREE.Vector3[] = []
+    this.snares = this.snares.filter(snare => {
+      if (snare.mesh.position.distanceTo(center) > radius) return true
+      this.group.remove(snare.mesh)
+      torn.push(snare.mesh.position)
+      return false
+    })
+    return torn
+  }
+
+  /**
+   * Throws one snare for a thrower conducted from outside, like the matriarch spitting silk: from `origin`,
+   * along `heading`, at `speed`, for at most `life` seconds.
+   */
+  fling(owner: Raider, origin: THREE.Vector3, heading: THREE.Vector3, speed = snareSpeed, life = snareLife) {
+    const mesh = web.clone()
+    mesh.position.copy(origin)
+    this.group.add(mesh)
+    this.snares.push({ mesh, velocity: heading.clone().setLength(speed), age: 0, owner, life })
   }
 
   dispose() {
@@ -114,7 +134,7 @@ export class Snares {
       const mesh = web.clone()
       mesh.position.copy(origin)
       this.group.add(mesh)
-      this.snares.push({ mesh, velocity: heading.multiplyScalar(snareSpeed), age: 0, owner: enemy })
+      this.snares.push({ mesh, velocity: heading.multiplyScalar(snareSpeed), age: 0, owner: enemy, life: snareLife })
     }
   }
 
@@ -148,7 +168,7 @@ export class Snares {
       mesh.rotation.x += delta * 1.3
       mesh.rotation.y += delta * 1.9
       const touching = mesh.position.distanceTo(pilot.position) < radius + 2.3
-      if (!touching && !blocked && snare.age < snareLife) continue
+      if (!touching && !blocked && snare.age < snare.life) continue
       this.group.remove(mesh)
       this.snares.splice(index, 1)
       // Drilling or the post-hit shield tears through a snare; otherwise it webs your ship.
