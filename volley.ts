@@ -26,7 +26,7 @@ const impactRadius = 5.5
 const bracket = 13
 /** Distance between the three shots of a dragonfly's stream. */
 const streamGap = 30
-/** The spitter's ring: this many bolts, framing where you will be this far out, around one more aimed dead at it. The ring shows the safe space. */
+/** The spitter's ring: this many bolts, framing where you will be this far out. The ring shows the safe space. */
 const ringBolts = 8
 const ringRadius = 28
 /** The jumper's fan: five bolts, this far apart where they reach you (wider the further off it is). */
@@ -139,18 +139,17 @@ const patterns: Record<Species, (sight: Sight) => Shot[]> = {
   },
   fly: single, weaver: single, mantis: single, lantern: single, queen: single, midge: single, matriarch: single, spiderling: single,
   /**
-   * A ring of eight with one more down its middle, all leaving together, opening out around where you will
-   * be. The answer: nudge off your line and stay inside the ring. Holding your course takes the middle bolt;
-   * drifting out onto the rim risks a bolt there; a hard turn clears the lot.
+   * A ring of eight, all leaving together, opening out around where you will be. The answer: stay inside the
+   * ring. Drifting out onto the rim risks a bolt there; a hard turn clears the lot.
    */
   spitter: ({ direction, pilot }) => {
     const target = ahead(direction, pilot.velocity)
     const { across, over } = frame(target)
     const spin = Math.random() * tau
-    return [shot(centre(), target.clone()), ...Array.from({ length: ringBolts }, (_, place) => {
+    return Array.from({ length: ringBolts }, (_, place) => {
       const angle = spin + place * tau / ringBolts
       return shot(centre(), target.clone().addScaledVector(across, ringRadius * Math.cos(angle)).addScaledVector(over, ringRadius * Math.sin(angle)))
-    })]
+    })
   },
   /**
    * A wide flat fan of five, centred on where you will be and laid along the way you are sliding (level, if
