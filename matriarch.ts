@@ -4,7 +4,7 @@ import type { Flight } from './flight'
 import { clockworkLeg, glow } from './models'
 import { hauler } from './orbit'
 import type { Raider } from './swarm'
-import { hipAt, joints as jointKinds, legCount, legPose, legWindup, newPose, nextStrike, resetLimbs, segments, settles, state, type Pose, type Strike } from './limbs'
+import { followAim, hipRing, joints as jointKinds, legCount, legPose, legWindup, newPose, nextStrike, resetLimbs, ringTurn, segments, settles, state, type Pose, type Strike } from './limbs'
 
 const { Vector3, Color } = THREE
 
@@ -15,7 +15,7 @@ const { Vector3, Color } = THREE
  */
 
 /** Hits each joint takes, hip, knee, ankle. Outer joints are easy to reach and weak; hips sit deep in her reach. */
-const jointHealth = [14, 10, 7] as const
+const jointHealth = [12, 9, 7] as const
 /** Score for breaking each joint, hip, knee, ankle, before the chain multiplier. */
 const jointWorth = [1500, 600, 300] as const
 /** How big the burst is when each joint breaks, hip, knee, ankle. */
@@ -29,6 +29,31 @@ const debrisSpread = .9
 const debrisFling = 110
 /** Seconds between the sparks a tumbling piece trails. */
 const debrisSparks = .05
+
+/** A torn-off piece bursts this far short of a wall, so its long ends never poke through. */
+const debrisMargin = 40
+/** After a leg throws you, this long you cannot be hurt again, so the wall it throws you at cannot cost a second life. */
+const knockGrace = .6
+/** If a wall is this close the way a leg would throw you, you are thrown toward the middle of the chamber instead. */
+const knockRoom = 90
+/** The middle of the chamber, in the landmark's space: where a leg throws you when the wall is behind you. */
+const chamberMiddle = [450, 0, 0] as const
+
+/**
+ * PARKING. A ship that stays within `parkRadius` of one spot for `parkAfter` seconds (sooner beside an orb:
+ * an orb is a place to pass through at speed) is parked: every `parkRakeEvery` beats a rake is laid with its
+ * crossing dead on the ship, and her spiderlings dive at it as fast as they can come round.
+ */
+const parkRadius = 110
+const parkAfter = 2.5
+const orbLinger = { radius: 170, after: 1.2 }
+const parkRakeEvery = 2
+
+/**
+ * When a joint breaks, the dance may reposition what is left of the leg at once (a thigh alone jabs along its
+ * own line). The drawn leg, which is also the solid one, swings into its new pose over this many seconds instead.
+ */
+const reposeTime = .5
 
 /** The ship's own radius, for touching legs. */
 const shipRadius = 2.3
@@ -231,6 +256,9 @@ type Leg = {
   joints: Joint[]
   heat: THREE.MeshLambertMaterial
   tell: THREE.Sprite
+  /** How far the drawn leg still is from the dance's pose after a break, and how much of that is left, 1 to 0. */
+  offset: Pose
+  repose: number
 }
 
 export class Matriarch implements Conductor {
@@ -248,6 +276,19 @@ export class Matriarch implements Conductor {
   private earned: 0 | 1 | 2 = 0
   private actAt: number | null = null
   private shipBefore: THREE.Vector3 | null = null
+  /** Where the ship has been hanging about, and since when (see PARKING). */
+  private parkedAt: THREE.Vector3 | null = null
+  private parkedSince = 0
+  private parked = false
+  private lastRakeBeat = -Infinity
+  /** The geared ring her hips ride, and the fixed part of its placing: it lies in its own XY plane, axis along +Z. */
+  private carrier: THREE.Object3D
+  private carrierFrame: THREE.Matrix4
+  private spin = new THREE.Matrix4()
+  private fromWorld = hauler.clone().invert()
+  private ship = new Vector3()
+  private beat = 0
+  private fresh = newPose()
   private center: THREE.Vector3
   private facing = new THREE.Quaternion()
   private shutters: THREE.Object3D[]
@@ -292,10 +333,17 @@ export class Matriarch implements Conductor {
         kit.group.add(model)
         return new Joint(leg, place as 0 | 1 | 2, model, (joint, at, damage) => this.struck(joint, at, damage))
       })
-      const out = hipAt(leg, new Vector3()).sub(new Vector3(...kit.anchor)).setX(0).normalize().transformDirection(hauler)
       const pose = this.worldPose(leg, 0, newPose())
-      this.legs.push({ pose, before: this.copyPose(pose, newPose()), out, segments: parts, joints, heat, tell: glow(kit.group, 0xff4a18, 1, [0, 0, 0], 0) })
+      this.legs.push({ pose, before: this.copyPose(pose, newPose()), out: new Vector3(), segments: parts, joints, heat, tell: glow(kit.group, 0xff4a18, 1, [0, 0, 0], 0), offset: newPose(), repose: 0 })
     }
+    // The carrier's own axes become the landmark's Y, Z and X, so its yokes, which it draws at the hips' rest
+    // angles in its XY plane, sit under the hips; then it only has to turn about its axis with the ring.
+    this.carrier = clockworkLeg.carrier.clone()
+    this.carrier.matrixAutoUpdate = false
+    this.carrierFrame = hauler.clone()
+      .multiply(new THREE.Matrix4().makeTranslation(hipRing.x, 0, 0))
+      .multiply(new THREE.Matrix4().makeBasis(new Vector3(0, 1, 0), new Vector3(0, 0, 1), new Vector3(1, 0, 0)))
+    kit.group.add(this.carrier)
     this.refresh()
     this.draw(0, 0)
   }
@@ -318,6 +366,8 @@ export class Matriarch implements Conductor {
   }
   get press() { return this.fight.stage === 'armoured' ? pressFrom + (pressTo - pressFrom) * this.broken : pressTo }
   get dives() { return this.fight.stage === 'armoured' ? divesFrom + (divesTo - divesFrom) * this.broken : divesTo }
+  /** You have parked: her spiderlings dive at you now, not when their turn comes. */
+  get hunting() { return this.parked }
 
   private get hipsLeft() { return state.attached.filter(attached => attached > 0).length }
 
@@ -353,6 +403,7 @@ export class Matriarch implements Conductor {
   }
 
   update(time: number, beat: number, enemies: readonly Raider[], pilot: Flight) {
+    this.beat = beat
     const delta = this.lastTime === null ? 0 : Math.min(.1, time - this.lastTime)
     this.lastTime = time
     this.facing.copy(pilot.camera.quaternion)
@@ -361,19 +412,34 @@ export class Matriarch implements Conductor {
     this.fight = next
     this.raider.shielded = next.stage !== 'bare'
     this.escalate(beat)
+    // Her hunting legs strike toward where you are, eased so they pass through where you were a moment ago.
+    followAim(pilot.lives > 0 ? this.ship.copy(pilot.position).applyMatrix4(this.fromWorld) : null, delta)
+    this.park(time, pilot)
     const whole = Math.floor(beat)
     if (whole !== this.lastBeat) {
       this.lastBeat = whole
       const rake = this.rake
-      if (rake && !this.raider.arriving && pilot.lives > 0 && whole >= openingGrace && whole % rake.every === 0) this.callRake(time, beat, whole, enemies, pilot)
+      const due = whole % (rake?.every ?? 1) === 0 || (this.parked && whole - this.lastRakeBeat >= parkRakeEvery)
+      if (rake && due && !this.raider.arriving && pilot.lives > 0 && whole >= openingGrace) this.callRake(time, beat, whole, enemies, pilot)
     }
     for (const enemy of enemies) if (enemy.species === 'spiderling') enemy.focus = 0
     this.draw(beat, delta)
+    this.carrier.matrix.multiplyMatrices(this.carrierFrame, this.spin.makeRotationZ(ringTurn(beat)))
     if (pilot.lives > 0) this.touch(pilot, delta)
     this.shipBefore = (this.shipBefore ?? new Vector3()).copy(pilot.position)
     this.flyRakes(time, beat)
     this.tumble(delta)
     this.shine(time, beat, delta)
+  }
+
+  /** Whether you have stayed near one spot too long (see PARKING). */
+  private park(time: number, pilot: Flight) {
+    if (!this.parkedAt || pilot.position.distanceTo(this.parkedAt) > parkRadius) {
+      this.parkedAt = (this.parkedAt ?? new Vector3()).copy(pilot.position)
+      this.parkedSince = time
+    }
+    const byOrb = this.kit.obstacles.relays.some(({ center }) => center.distanceTo(pilot.position) < orbLinger.radius)
+    this.parked = pilot.lives > 0 && time - this.parkedSince > (byOrb ? orbLinger.after : parkAfter)
   }
 
   /** What she throws right now, or nothing while her shutters open. */
@@ -412,7 +478,15 @@ export class Matriarch implements Conductor {
     this.legs.forEach((leg, index) => {
       this.copyPose(leg.pose, leg.before)
       this.worldPose(index, beat, leg.pose)
+      // Still swinging into a new pose after a break: carry what is left of the old one, fading out.
+      if (leg.repose > 0) {
+        leg.repose = Math.max(0, leg.repose - delta / reposeTime)
+        const left = ease(leg.repose)
+        for (const key of ['knee', 'ankle', 'tip'] as const) leg.pose[key].addScaledVector(leg.offset[key], left)
+      }
       if (!delta) this.copyPose(leg.pose, leg.before)
+      // Out from her axis at the hip, which turns with the ring: the segments keep their tops this way.
+      leg.out.set(0, this.local.hip.y, this.local.hip.z).normalize().transformDirection(hauler)
       const attached = state.attached[index]
       const at = points(leg.pose)
       leg.segments.forEach((part, place) => {
@@ -428,7 +502,7 @@ export class Matriarch implements Conductor {
         joint.model.position.copy(joint.position)
         joint.model.quaternion.copy(leg.segments[joint.place].quaternion)
       }
-      // The wind-up: heat floods the leg and a glow swells at its striking end.
+      // The threat: as a leg's outer half comes round through where you are, heat floods it and its end blazes.
       const windup = attached ? THREE.MathUtils.clamp(legWindup(index, beat), 0, 1) : 0
       const heat = windup * windup
       leg.heat.emissive.copy(heatColor).multiplyScalar(heat * .9)
@@ -490,6 +564,10 @@ export class Matriarch implements Conductor {
     if (normal.length() >= girth || normal.lengthSq() < 1e-6) normal.copy(legVelocity.lengthSq() > 1e-6 ? legVelocity : this.push.subVectors(this.near, this.center))
     normal.normalize()
     pilot.position.copy(this.near).addScaledVector(normal, girth + .5)
+    // Never thrown straight into a wall: toward the middle of the chamber instead, and a moment's grace either way.
+    if (this.kit.obstacles.distance(pilot.position, normal, knockRoom) < knockRoom) {
+      normal.add(this.push.set(...chamberMiddle).applyMatrix4(hauler).sub(pilot.position).normalize().multiplyScalar(2)).normalize()
+    }
     if (pilot.drilling) {
       if (this.lastTime! >= this.legGuardUntil && pilot.velocity.dot(normal) < 0) {
         this.legGuardUntil = this.lastTime! + legGuard
@@ -499,6 +577,7 @@ export class Matriarch implements Conductor {
       return
     }
     pilot.damage()
+    pilot.immune = Math.max(pilot.immune, knockGrace)
     pilot.glance(normal.clone())
     const away = pilot.velocity.dot(normal) - legVelocity.dot(normal)
     if (away < knock) pilot.velocity.addScaledVector(normal, knock - away)
@@ -524,6 +603,10 @@ export class Matriarch implements Conductor {
     // Only the outermost joint is ever live, so all that comes away is the segment beyond it.
     for (let place = joint.place; place < attached; place++) this.throwAway(leg.segments[place], leg, place)
     state.attached[joint.leg] = joint.place
+    // The dance may put what is left somewhere else at once; the drawn leg swings there instead.
+    this.worldPose(joint.leg, this.beat, this.fresh)
+    for (const key of ['knee', 'ankle', 'tip'] as const) leg.offset[key].subVectors(leg.pose[key], this.fresh[key])
+    leg.repose = 1
     if (!joint.place) leg.tell.visible = false
     else {
       // The next joint in lights up with a flourish: that is where to go next.
@@ -551,10 +634,13 @@ export class Matriarch implements Conductor {
   }
 
   private tumble(delta: number) {
-    const { effects, sound } = this.kit
+    const { effects, sound, obstacles } = this.kit
     this.debris = this.debris.filter(piece => {
       piece.life -= delta
-      piece.body.position.addScaledVector(piece.velocity, delta)
+      // A piece about to reach a wall bursts against it there and then.
+      const step = piece.velocity.length() * delta
+      if (step > 0 && obstacles.distance(piece.body.position, this.scratch.copy(piece.velocity).normalize(), step + debrisMargin) < step + debrisMargin) piece.life = 0
+      else piece.body.position.addScaledVector(piece.velocity, delta)
       piece.velocity.multiplyScalar(Math.exp(-.35 * delta))
       piece.body.rotateOnAxis(piece.axis, piece.spin * delta)
       if ((piece.spark -= delta) <= 0) {
@@ -632,7 +718,9 @@ export class Matriarch implements Conductor {
       if (!lead || strike.lands < lead.strike.lands) lead = { leg, strike }
     }
     let landBeat = lead ? lead.strike.lands : Math.ceil(earliest)
-    const center = pilot.position.clone().addScaledVector(pilot.velocity, rakeLead * (landBeat - beat) * beatLength)
+    // Laid where you will be if you hold course; dead on you if you have parked.
+    const center = pilot.position.clone().addScaledVector(pilot.velocity, this.parked ? 0 : rakeLead * (landBeat - beat) * beatLength)
+    this.lastRakeBeat = whole
     const facing = new Vector3().subVectors(center, this.center).normalize()
     const along = new Vector3()
     if (lead) {
@@ -829,6 +917,10 @@ export class Matriarch implements Conductor {
       const velocity = pivot.position.clone().sub(this.center).setLength(260).add(new Vector3(1, 0, 0).transformDirection(hauler).multiplyScalar(140))
       this.debris.push({ body: pivot, velocity, axis: new Vector3().randomDirection(), spin: 5, life: 1.6, spark: 0 })
     }
+    // The carrier comes off its race and tumbles out into the chamber.
+    this.carrier.matrix.decompose(this.carrier.position, this.carrier.quaternion, this.carrier.scale)
+    this.carrier.matrixAutoUpdate = true
+    this.debris.push({ body: this.carrier, velocity: new Vector3(1, 0, 0).transformDirection(hauler).multiplyScalar(90), axis: new Vector3().randomDirection(), spin: .8, life: 2.2, spark: 0 })
     body.removeFromParent()
     this.death = { stage: 'done' }
     return true
@@ -847,6 +939,7 @@ export class Matriarch implements Conductor {
       leg.heat.dispose()
     }
     this.live = []
+    this.carrier.removeFromParent()
     this.raider.body.removeFromParent()
     this.raider.station = null
     resetLimbs()

@@ -64,6 +64,8 @@ export interface Conductor {
   /** How hard her swarm presses in on you, and how often it dives, each 0 to 1. */
   readonly press: number
   readonly dives: number
+  /** The player has lingered in one place: her swarm dives at them now, not when its turn comes. */
+  readonly hunting: boolean
   update(time: number, beat: number, enemies: readonly Raider[], pilot: Flight): void
   /** The nearest thing of hers a shot along `path` would burst within `reach`, burst on the spot. Returns how far along it was, or null. */
   shootDown(path: THREE.Ray, reach: number, pad: number): number | null
@@ -150,6 +152,7 @@ export class Boss implements Conductor {
   /** The weaker she gets, the harder her swarm presses in on you and the more often it dives. */
   get press() { return 1 - this.vigor }
   get dives() { return 1 - this.vigor }
+  readonly hunting = false
   /** Her health, from 1 to 0. */
   get vigor() { return this.queen.vigor }
 

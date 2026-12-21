@@ -636,6 +636,7 @@ export class Combat {
     // Each boss says how hard her swarm presses in on you and how often it dives.
     this.course.press = this.boss?.press ?? 0
     this.course.focus.lerp(this.pilot.position, 1 - Math.exp(-delta * 1.3))
+    if (this.boss?.hunting) this.flock.hasten(this.elapsed)
     this.flock.update(this.elapsed, this.pilot, this.obstacles, Math.max(this.reinforcements.pressure, this.boss?.dives ?? 0))
     this.boss?.update(this.elapsed, this.beat, this.enemies, this.pilot)
     const { reign } = this

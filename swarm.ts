@@ -9,7 +9,7 @@ import { drillSpeed, type Flight } from './flight'
 export type Species = keyof typeof swarm
 const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 4.3, lantern: 5, hornet: 3.6, dragonfly: 3.4, queen: 20, midge: 2.4, spitter: 3.4, jumper: 3.7, widow: 4.5, tarantula: 5.4, matriarch: 38, spiderling: 2.3 }
 /** Hits each bug takes. The queen is the boss; the matriarch's number is only her core, once her legs are off and her shutters open. */
-const durability: Record<Species, number> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5, hornet: 2, dragonfly: 2, queen: 210, midge: 1, spitter: 2, jumper: 2, widow: 4, tarantula: 7, matriarch: 60, spiderling: 1 }
+const durability: Record<Species, number> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5, hornet: 2, dragonfly: 2, queen: 210, midge: 1, spitter: 2, jumper: 2, widow: 4, tarantula: 7, matriarch: 55, spiderling: 1 }
 /** Body radius in model units, before scaling. */
 const girth: Record<Species, number> = { wasp: 5.1, moth: 5.1, beetle: 4.2, fly: 4.6, weaver: 4.3, mantis: 4.2, lantern: 4.4, hornet: 5, dragonfly: 4.6, queen: 4.6, midge: 4.4, spitter: 4.4, jumper: 4.4, widow: 4.4, tarantula: 4.6, matriarch: 4.6, spiderling: 4.4 }
 /** Bugs that steal your ship with a tractor beam instead of shooting it, and the upgrade their rescued ship gives. */
@@ -50,8 +50,9 @@ const flight = {
   // The queen's drones are quick, so they can keep up with formations that change shape on the beat.
   midge: { enter: 175, hold: 235, dive: 185 },
   spitter: { enter: 150, hold: 148, dive: 172 },
-  // The matriarch's drones, as quick as the queen's.
-  spiderling: { enter: 175, hold: 235, dive: 185 },
+  // The matriarch's drones ride her legs, whose places move up to 173 a beat (424 a second), so they hold station
+  // fast enough to keep up (the formation pace is 1.3 times `hold`); their dives at you are no faster than the queen's.
+  spiderling: { enter: 175, hold: 340, dive: 185 },
 } as const
 type Flier = keyof typeof flight
 const flies = (species: Species): species is Flier => species in flight
@@ -255,6 +256,9 @@ export class Flock {
   }
 
   seat(slot: number, raider: Raider) { this.seats[slot] = raider }
+
+  /** The next squad goes at the first chance from `time`, not when its turn comes. */
+  hasten(time: number) { this.nextDive = Math.min(this.nextDive, time) }
 
   /** `pressure` runs from 0 at the start of a level to 1 at its last wave; dives come faster as it rises. */
   update(time: number, pilot: Flight, obstacles: Obstacles, pressure: number) {
