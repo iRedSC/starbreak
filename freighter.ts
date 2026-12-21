@@ -6,7 +6,11 @@ type Point = [number, number, number]
 
 export type Freighter = {
   model: THREE.Group
-  colliders: { center: Point, size: Point }[]
+  /**
+   * Solid boxes in model space. A box is axis-aligned unless it has a `spin`: a rotation in radians
+   * about the X axis through its own centre, for the walls of something round whose axis is X.
+   */
+  colliders: { center: Point, size: Point, spin?: number }[]
 }
 
 export function freighter(): Freighter {

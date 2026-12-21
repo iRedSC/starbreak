@@ -2,7 +2,7 @@ import { CatmullRomCurve3, Vector3 } from 'three'
 import { hauler } from './orbit'
 
 export type Point = [number, number, number]
-type Box = { center: Point, size: Point }
+type Box = { center: Point, size: Point, spin?: number }
 
 /**
  * One level's dance, hand-authored for its landmark. Everything is in the landmark's own space:
@@ -21,9 +21,13 @@ export type Choreography = {
    * `beat` counts the level music's beats, with a fraction, so a formation can move in time with it.
    */
   formation: (slot: number, time: number, out: Vector3, beat: number) => Vector3
+  /** The middle of the formation, which is what moves toward you when it presses in. Left out, the landmark's centre. */
+  heart?: Point
 }
 
 const samples = 400
+/** However hard a formation presses, its centre stays this far from you. */
+const standoff = 150
 const spiralRadius = 18
 /** Distance along a path for one full turn of a spiral. */
 const spiralPitch = 210
@@ -47,11 +51,14 @@ export class Track {
     for (let index = 0; index <= samples; index++) {
       this.curve.getPointAt(index / samples, probe)
       let gap = Infinity
-      for (const { center, size } of colliders) {
+      for (const { center, size, spin = 0 } of colliders) {
+        // Into the box's own frame: a spun box is turned about the X axis through its centre.
+        const up = probe.y - center[1], along = probe.z - center[2]
+        const cos = Math.cos(spin), sin = Math.sin(spin)
         gap = Math.min(gap, Math.hypot(
           Math.max(0, Math.abs(probe.x - center[0]) - size[0] / 2),
-          Math.max(0, Math.abs(probe.y - center[1]) - size[1] / 2),
-          Math.max(0, Math.abs(probe.z - center[2]) - size[2] / 2),
+          Math.max(0, Math.abs(up * cos + along * sin) - size[1] / 2),
+          Math.max(0, Math.abs(along * cos - up * sin) - size[2] / 2),
         ))
       }
       // A bug's body is about 13 across; a spiral needs its radius on top of that.
@@ -96,6 +103,15 @@ export class Course {
   readonly slots: number
   /** How many beats into the level's music we are, set every frame by whoever knows. */
   beat = 0
+  /**
+   * How hard the formation presses in on you, from 0 (it keeps its own ground) to 1. As it rises the whole
+   * figure slides toward `focus` and tightens around it.
+   */
+  press = 0
+  /** Where the formation presses toward: roughly where you are. */
+  readonly focus = new Vector3()
+  private middle = new Vector3()
+  private toFocus = new Vector3()
 
   constructor(private dance: Choreography, colliders: readonly Box[]) {
     this.entries = dance.entries.map(points => new Track(points, colliders))
@@ -104,6 +120,12 @@ export class Course {
 
   /** Where formation slot `slot` is at `time`, in world space. */
   slot(slot: number, time: number, out: Vector3) {
-    return this.dance.formation(slot, time, out, this.beat).applyMatrix4(hauler)
+    this.dance.formation(slot, time, out, this.beat).applyMatrix4(hauler)
+    if (this.press <= 0) return out
+    // The figure keeps its shape but shrinks, and its centre moves most of the way to you, never closer than `standoff`.
+    const middle = this.middle.set(...this.dance.heart ?? [0, 0, 0]).applyMatrix4(hauler)
+    const gap = this.toFocus.subVectors(this.focus, middle).length()
+    const slide = Math.max(0, gap - standoff) * .8 * this.press
+    return out.sub(middle).multiplyScalar(1 - .4 * this.press).add(middle).addScaledVector(this.toFocus.normalize(), slide)
   }
 }

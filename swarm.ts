@@ -1,4 +1,4 @@
-import { CatmullRomCurve3, MathUtils, Quaternion, Vector3 } from 'three'
+import { CatmullRomCurve3, MathUtils, Matrix4, Quaternion, Vector3 } from 'three'
 import type { Course, Track } from './choreography'
 import { flyEmitter, glow, lanternEmitter, swarm, warpTrail, weaverEmitter } from './models'
 import type { Kind } from './lives'
@@ -9,7 +9,7 @@ import { drillSpeed, type Flight } from './flight'
 export type Species = keyof typeof swarm
 const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 4.3, lantern: 5, hornet: 3.6, dragonfly: 3.4, queen: 20, midge: 2.4 }
 /** Hits each bug takes. The queen is the boss. */
-const durability: Record<Species, number> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5, hornet: 2, dragonfly: 2, queen: 90, midge: 1 }
+const durability: Record<Species, number> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5, hornet: 2, dragonfly: 2, queen: 260, midge: 1 }
 /** Body radius in model units, before scaling. */
 const girth: Record<Species, number> = { wasp: 5.1, moth: 5.1, beetle: 4.2, fly: 4.6, weaver: 4.3, mantis: 4.2, lantern: 4.4, hornet: 5, dragonfly: 4.6, queen: 4.6, midge: 4.4 }
 /** Bugs that steal your ship with a tractor beam instead of shooting it, and the upgrade their rescued ship gives. */
@@ -31,6 +31,10 @@ const dartEvery = 1.5
 const dartPace = 215
 const dartRange = 165
 const transitTime = .94
+/** How quickly each bug turns to face you, as a rate per second: higher snaps around faster. */
+const agility: Record<Species, number> = { wasp: 7, moth: 4.5, beetle: 3.5, fly: 2.6, weaver: 2.6, mantis: 5.5, lantern: 2.6, hornet: 6.5, dragonfly: 9, queen: 1.3, midge: 8 }
+const gaze = new Vector3(), origin = new Vector3(), upright = new Vector3(0, 1, 0)
+const look = new Matrix4(), wanted = new Quaternion()
 type Transit = { trail: typeof warpTrail, axis: Quaternion, offset: Vector3, landing: number }
 const tau = Math.PI * 2
 const phrase = 8.4
@@ -206,6 +210,13 @@ export class Raider {
   readonly radius
   readonly fins
   private readonly jaws
+  /** Parts every bug may have, moved the same way on all of them. */
+  private readonly legs
+  private readonly feelers
+  private readonly tail
+  /** Which way it is facing. It turns toward you at its own pace rather than snapping to you. */
+  private readonly facing = new Quaternion()
+  private posedAt: number | null = null
   private readonly velocity = new Vector3()
   private readonly offset = new Vector3()
   private readonly velocityTarget = new Vector3()
@@ -238,6 +249,9 @@ export class Raider {
     this.integrity = durability[species]
     this.fins = this.body.children.filter(part => part.name === 'fin')
     this.jaws = this.body.children.filter(part => part.name === 'jaw')
+    this.legs = this.body.children.filter(part => part.name === 'leg')
+    this.feelers = this.body.children.filter(part => part.name === 'feeler')
+    this.tail = this.body.children.find(part => part.name === 'tail')
     this.charge = glow(this.body, 0xff7624, species === 'queen' ? 2.5 : 12, [0, -.63, 3.94], 0)
     this.scale = size[species] * (run ? 1.08 : 1)
     this.radius = this.scale * girth[species]
@@ -268,9 +282,29 @@ export class Raider {
 
   pose(time: number, eye: Vector3, charging = 0) {
     charging = Math.max(charging, this.focus)
-    this.body.lookAt(eye)
+    // It always tries to face you, but has to turn to do it: small bugs whip around, big ones swing slowly.
+    // While moving fast it also leans a little into where it is going.
+    const speed = this.velocity.length()
+    gaze.subVectors(eye, this.position).normalize()
+    if (speed > 40) gaze.addScaledVector(this.velocity, Math.min(.35, speed / 500) / speed).normalize()
+    wanted.setFromRotationMatrix(look.lookAt(gaze, origin, upright))
+    const elapsed = this.posedAt === null ? Infinity : MathUtils.clamp(time - this.posedAt, 0, .1)
+    this.posedAt = time
+    this.facing.slerp(wanted, 1 - Math.exp(-agility[this.species] * elapsed))
+    this.body.quaternion.copy(this.facing)
     const bank = this.bank * (1 - .5 * charging)
     this.body.rotateX(this.pitch)
+    // Legs swing loosely out of step with each other and clutch in for an attack; antennae twitch; the abdomen breathes and curls under.
+    const attack = Math.max(charging, this.diving ? 1 : 0)
+    this.legs.forEach((leg, place) => {
+      leg.rotation.x = .14 * Math.sin(time * 2.6 + this.index * 1.7 + place * 1.3)
+      leg.rotation.z = .5 * attack * leg.scale.x
+    })
+    this.feelers.forEach((feeler, place) => {
+      feeler.rotation.x = .22 * Math.sin(time * 7.3 + this.index + place * 2.1) * Math.max(0, Math.sin(time * 1.1 + this.index + place))
+      feeler.rotation.z = .1 * Math.sin(time * 1.9 + this.index) * feeler.scale.x
+    })
+    if (this.tail) this.tail.rotation.x = .07 * Math.sin(time * 2.2 + this.index) + .25 * attack
     if (this.species === 'wasp' || this.species === 'hornet') {
       this.body.rotateZ(bank + Math.sin(time * 4.5 + this.index) * .09)
       const beat = Math.sin(time * 32 + this.index)

@@ -1,11 +1,12 @@
 import './style.css'
-import { Scene } from 'three'
+import { Scene, Vector3 } from 'three'
 import { Combat } from './combat'
 import { Flight, Input } from './flight'
 import { drawHud, element, sizeHud } from './hud'
 import { levels } from './levels'
 import type { LifeState } from './lives'
-import { buildLevel } from './orbit'
+import { buildLevel, hauler } from './orbit'
+import type { Level } from './levels'
 import { bankStart, bonuses, tallyAt, type Row } from './tally'
 import { Sound } from './sound'
 import { Screen } from './screen'
@@ -19,7 +20,15 @@ const input = new Input()
 const requested = Number(new URLSearchParams(location.search).get('level')) - 1
 let stage = Number.isInteger(requested) && requested >= 0 && requested < levels.length ? requested : 0
 let world = buildLevel(scene, levels[stage])
-let pilot = new Flight(scene, world.obstacles, sound)
+/** A ship for `level`, starting where that level says, with lives and upgrades carried over when given. */
+function launch(level: Level, obstacles: typeof world.obstacles, life?: LifeState) {
+  const start = level.start && {
+    at: new Vector3(...level.start.at).applyMatrix4(hauler),
+    facing: new Vector3(...level.start.facing).transformDirection(hauler),
+  }
+  return new Flight(scene, obstacles, sound, life, start, level.range)
+}
+let pilot = launch(levels[stage], world.obstacles)
 let battle = new Combat(scene, pilot, world.obstacles, sound, levels[stage], world.colliders)
 /** The score you arrived at this level with, which a retry gives back. */
 let entryScore = 0
@@ -81,7 +90,7 @@ function enter(index: number, score: number, life?: LifeState) {
   entryScore = score
   const level = levels[index]
   world = buildLevel(scene, level)
-  pilot = new Flight(scene, world.obstacles, sound, life)
+  pilot = launch(level, world.obstacles, life)
   battle = new Combat(scene, pilot, world.obstacles, sound, level, world.colliders, score)
   sound.track(level.music)
   element('sector').textContent = level.sector

@@ -335,14 +335,15 @@ export class Combat {
   /** The boss dies: everything of hers dies with her. */
   private fell(queen: Raider) {
     this.hit = this.kill = 1
-    this.pauseFrame = Math.max(this.pauseFrame, .32)
+    // A short hitch for weight. Longer ones read as the game hanging.
+    this.pauseFrame = Math.max(this.pauseFrame, .1)
     this.pilot.impact(2.4)
     this.sound.play('roar')
     this.sound.play('slam')
     this.score += 5000
     const facing = this.pilot.camera.quaternion
     this.effects.explode(queen, facing, true)
-    for (const reach of [140, 260, 420]) this.effects.burst(queen.position, facing, reach)
+    this.effects.burst(queen.position, facing, 300)
     queen.dispose()
     this.enemies.splice(this.enemies.indexOf(queen), 1)
     this.boss?.dispose()
@@ -356,18 +357,27 @@ export class Combat {
     if (this.drillTarget === queen) this.drillTarget = null
   }
 
-  private destroy(target: Raider, method: 'laser' | 'drill') {
+  /**
+   * `swept` is a bug dying because its boss did, not because you shot it: no hitch, no score, and a
+   * lighter burst, since two dozen go off in a row.
+   */
+  private destroy(target: Raider, method: 'laser' | 'drill', swept = false) {
     if (target.tough) return this.fell(target)
     const drilled = method === 'drill'
-    this.hit = this.kill = 1
-    this.pauseFrame = Math.max(this.pauseFrame, drilled ? .095 : .042)
-    if (drilled) this.pilot.impact(1)
-    this.sound.play('kill')
-    this.combo = this.chainTime > 0 ? Math.min(8, this.combo + 1) : 1
-    this.bestChain = Math.max(this.bestChain, this.combo)
-    this.chainTime = 3.2
-    this.score += (drilled ? 250 : this.pilot.drifting ? 150 : 100) * this.combo
-    this.effects.explode(target, this.pilot.camera.quaternion, drilled)
+    if (swept) {
+      if (this.purge.length % 3 === 0) this.sound.play('kill')
+      this.effects.spray(target.position, 16, .9)
+    } else {
+      this.hit = this.kill = 1
+      this.pauseFrame = Math.max(this.pauseFrame, drilled ? .095 : .042)
+      if (drilled) this.pilot.impact(1)
+      this.sound.play('kill')
+      this.combo = this.chainTime > 0 ? Math.min(8, this.combo + 1) : 1
+      this.bestChain = Math.max(this.bestChain, this.combo)
+      this.chainTime = 3.2
+      this.score += (drilled ? 250 : this.pilot.drifting ? 150 : 100) * this.combo
+      this.effects.explode(target, this.pilot.camera.quaternion, drilled)
+    }
     target.dispose()
     this.enemies.splice(this.enemies.indexOf(target), 1)
     this.tractor.release(target)
@@ -376,7 +386,7 @@ export class Combat {
     const freed = this.captives.release(target)
     const kind = captorKind[target.species]
     if (freed && kind) this.pickups.drop(rescues[kind], freed)
-    this.repairMeter += repairShare[this.pilot.lives]
+    if (!swept) this.repairMeter += repairShare[this.pilot.lives]
     if (this.repairMeter >= 1) {
       this.repairMeter -= 1
       this.pickups.drop('repair', target.position)
@@ -469,13 +479,17 @@ export class Combat {
       this.pilot.immune = Math.max(this.pilot.immune, 1)
     }
     this.course.beat = this.beat
-    this.flock.update(this.elapsed, this.pilot, this.obstacles, this.reinforcements.pressure)
+    // The weaker a boss gets, the harder her swarm presses in on you and the more often it dives.
+    const fury = this.boss ? 1 - this.boss.vigor : 0
+    this.course.press = fury
+    this.course.focus.lerp(this.pilot.position, 1 - Math.exp(-delta * 1.3))
+    this.flock.update(this.elapsed, this.pilot, this.obstacles, Math.max(this.reinforcements.pressure, fury))
     this.boss?.update(this.elapsed, this.beat, this.enemies, this.pilot, this.obstacles, this.sound, this.barrage, this.rockets)
     this.rockets.update(delta, this.pilot, this.obstacles)
     if (this.purge.length && (this.purgeDelay -= delta) <= 0) {
-      this.purgeDelay = .09
+      this.purgeDelay = .07
       const next = this.purge.pop()!
-      if (next.health) this.destroy(next, 'laser')
+      if (next.health) this.destroy(next, 'laser', true)
     }
     this.barrage.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, this.reinforcements.pressure)
     this.tractor.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound)

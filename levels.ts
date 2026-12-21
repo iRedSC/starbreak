@@ -35,8 +35,18 @@ export type Level = {
   tempo?: { bpm: number, first: number }
   /** A boss fight: she hovers at `anchor`, in the landmark's space, and the waves repeat until she falls. */
   boss?: { anchor: Point }
-  /** You are at the station itself: its glowing port faces you, right behind the landmark, instead of looming off to one side. */
-  mouth?: boolean
+  /** Where you start and which way you face, in the landmark's space. Left out, the usual spot off to its side. */
+  start?: { at: Point, facing: Point }
+  /** How far from the landmark's centre you may stray before the ship is turned back. Left out, 780. */
+  range?: number
+  /** How thick the haze is. Left out, the usual; lower lets you see further. */
+  haze?: number
+  /**
+   * You are at the station itself, and the landmark is part of it. The station is built for real behind the
+   * landmark instead of hung in the sky: its hub, `hub` in radius, starts `depth` behind the landmark's centre
+   * and runs straight back, thruster at the far end.
+   */
+  dock?: { depth: number, hub: number }
 }
 
 
@@ -46,8 +56,8 @@ const scratch = new Vector3()
 const pulse = (beat: number) => Math.exp(-5 * (beat - Math.floor(beat)))
 
 /**
- * The figures the queen's drones dance, each placing 24 slots in the landmark's space (+X toward you).
- * All of them sit in front of the gate and clear of the queen, and all are driven by the music's beat.
+ * The figures the queen's drones dance, each placing 24 slots in the landmark's space (+X out of the mouth).
+ * All of them sit inside the bay, in front of the queen and well clear of its walls, and all are driven by the music's beat.
  */
 const figures: ((slot: number, beat: number, out: Vector3) => Vector3)[] = [
   // Two rings around her, turning opposite ways, one full turn every sixteen beats.
@@ -55,32 +65,32 @@ const figures: ((slot: number, beat: number, out: Vector3) => Vector3)[] = [
     const outer = slot % 2, place = slot >> 1
     const angle = place * turn / 12 + (outer ? -1 : 1) * beat * turn / 16
     const radius = (outer ? 232 : 150) + 16 * pulse(beat)
-    return out.set(outer ? 150 : 185, radius * Math.sin(angle), radius * Math.cos(angle))
+    return out.set(outer ? -45 : 5, radius * Math.sin(angle), radius * Math.cos(angle))
   },
   // A single line running endlessly around a figure of eight in front of her.
   (slot, beat, out) => {
     const along = (slot / 24 + beat / 32) * turn
-    return out.set(205 + 30 * Math.cos(along), (135 + 14 * pulse(beat)) * Math.sin(2 * along), 335 * Math.sin(along))
+    return out.set(-10 + 25 * Math.cos(along), (135 + 14 * pulse(beat)) * Math.sin(2 * along), 335 * Math.sin(along))
   },
   // Two strands twisting around each other, reaching out toward you.
   (slot, beat, out) => {
     const strand = slot % 2, place = slot >> 1
     const angle = place * .55 + beat * turn / 8 + strand * Math.PI
     const radius = 128 + 12 * pulse(beat)
-    return out.set(115 + place * 17, radius * Math.sin(angle), radius * Math.cos(angle))
+    return out.set(-70 + place * 10, radius * Math.sin(angle), radius * Math.cos(angle))
   },
   // Two rows, above and below, with a wave rolling along them.
   (slot, beat, out) => {
     const lower = slot % 2, place = slot >> 1
     const height = 85 + 62 * Math.sin(place * .6 + beat * turn / 4) + 10 * pulse(beat)
-    return out.set(190, lower ? -height : height, (place - 5.5) * 58)
+    return out.set(-10, lower ? -height : height, (place - 5.5) * 58)
   },
   // Three spiral arms wheeling around her.
   (slot, beat, out) => {
     const arm = slot % 3, place = Math.floor(slot / 3)
     const angle = arm * turn / 3 + place * .42 + beat * turn / 16
     const radius = 112 + place * 24 + 12 * pulse(beat)
-    return out.set(165, radius * Math.sin(angle), radius * Math.cos(angle))
+    return out.set(-20, radius * Math.sin(angle), radius * Math.cos(angle))
   },
 ]
 
@@ -226,15 +236,22 @@ export const levels: readonly Level[] = [
     // Measured from the recording: the beat grid is steady from about a third of the way in, and looser before that.
     tempo: { bpm: 137.108, first: .287 },
     landmark: stationMouth,
-    envelope: { x: 35, bottom: -260, top: 260, z: 260 },
-    loom: 4.8,
-    mouth: true,
+    // The mouth is the arena: a bay 1,200 across and 900 deep. Its lip is 250 in front of the landmark's centre.
+    envelope: { x: 720, bottom: -720, top: 720, z: 720 },
+    loom: 1,
+    dock: { depth: 700, hub: 660 },
+    // You start in open space in front of the mouth, looking in.
+    start: { at: [760, 0, 0], facing: [-1, 0, 0] },
+    range: 1150,
+    haze: .0006,
     par: 300,
-    boss: { anchor: [70, 0, 0] },
+    // She waits deep inside, 500 behind the lip.
+    boss: { anchor: [-250, 0, 0] },
     crowd: 25,
     opening: ['midge', 'midge', 'midge', 'midge', 'midge', 'midge', 'midge', 'midge'],
     dance: {
       slots: 24,
+      heart: [-20, 0, 0],
       // The queen's drones change figure every sixteen beats of the music, melting from one into the next
       // over the last five, and every figure swells on the beat.
       formation: (slot, time, out, beat) => {
@@ -244,10 +261,10 @@ export const levels: readonly Level[] = [
         return melt > 0 ? out.lerp(figures[(phrase + 1) % figures.length](slot, beat, scratch), melt * melt * (3 - 2 * melt)) : out
       },
       entries: [
-        // A spiral inward across the face of the gate.
-        [[420, 400, -430], [230, 300, -270], [190, 380, 0], [190, 250, 250], [190, 0, 330], [190, -230, 230], [190, -300, 0], [190, -200, -200], [190, 0, -260], [190, 170, -170], [180, 210, 0]],
-        // From behind, out through the gate's opening, coiling around the queen.
-        [[-460, 230, 320], [-220, 150, 170], [-110, 100, 100], [0, 99, 99], [110, 100, 100], [165, 0, 150], [175, -140, 0], [175, 0, -160], [165, 150, -60]],
+        // In from open space, between two of the trusses at the lip, then spiralling down the inside of the bay.
+        [[900, 520, -520], [420, 380, 330], [210, 290, 290], [60, 110, 430], [-60, -300, 310], [-150, -410, 0], [-200, -290, -290], [-150, 0, -390], [-60, 280, -260], [0, 330, 0]],
+        // Out from the blast door behind her, coiling up the bay around her.
+        [[-600, 80, 80], [-450, 210, 210], [-300, 340, 0], [-150, 250, -250], [-50, 0, -340], [20, -250, -210], [40, -330, 60], [20, -150, 290]],
       ],
     },
     // Wave after wave of drones, for as long as she lives.

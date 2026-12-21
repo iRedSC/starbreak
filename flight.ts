@@ -199,9 +199,18 @@ export class Flight {
   skim = 0
   rebound = 0
 
-  /** `life` carries lives and upgrades over from the previous level. */
-  constructor(scene: Scene, private obstacles: Obstacles, private sound: Sound, life: LifeState = fresh) {
+  /**
+   * `life` carries lives and upgrades over from the previous level. `start` is where the ship begins and
+   * which way it points, in world space; left out, it starts at the origin looking down -Z. `range` is how
+   * far from the level's centre it may stray before it is turned back.
+   */
+  constructor(scene: Scene, private obstacles: Obstacles, private sound: Sound, life: LifeState = fresh, start?: { at: Vector3, facing: Vector3 }, private range = 780) {
     this.life = life
+    if (start) {
+      this.position.copy(start.at)
+      this.rotation.setFromRotationMatrix(jumpLook.lookAt(origin, start.facing, up))
+      this.forward.copy(start.facing).normalize()
+    }
     this.rebounds = new Rebounds(obstacles.relays)
     const kit = (name: Upgrade) => {
       const { model, muzzles } = upgradeKit(name)
@@ -281,8 +290,8 @@ export class Flight {
   get webbed() { return this.snared > 0 }
 
   /**
-   * Drilling into a boss bounces you off her the way a slam bounces you off an orb: you ricochet away
-   * at slam speed, still drilling, and the boost that drill cost comes back. `normal` points from her to you.
+   * Drilling into a boss knocks you back the way a slam off an orb does: you ricochet away at slam
+   * speed, still drilling. Unlike an orb, she gives no boost back. `normal` points from her to you.
    */
   ricochet(normal: Vector3) {
     this.velocity.normalize().reflect(normal)
@@ -292,8 +301,6 @@ export class Flight {
     this.ceiling = slamSpeed
     this.spin = slamThrow
     this.velocity.multiplyScalar(slamSpeed)
-    this.cells = ([1, 2, 3, 3] as const)[this.cells]
-    this.recharge = 0
     this.rebound = 1
     this.shake = .5
     this.punch = 1.6
@@ -453,7 +460,7 @@ export class Flight {
       this.velocity.clampLength(0, Math.max(cruise, carry))
     }
     const home = arena.clone().sub(this.position)
-    this.returning = home.length() > 780
+    this.returning = home.length() > this.range
     if (this.returning) this.velocity.lerp(home.normalize().multiplyScalar(maxSpeed), 1 - Math.exp(-delta * 9))
     this.velocity.clampLength(0, this.snared ? snaredSpeed : this.ceiling)
     if (this.velocity.lengthSq() < .01) this.velocity.setScalar(0)

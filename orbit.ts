@@ -14,9 +14,9 @@ export const relayRadius = 7.5 * arenaScale
 export const relayNormal = new Vector3(0, 0, 1).transformDirection(arenaFrame)
 /** Level 1 approach: the station looks the same size as before, but is six times bigger and six times farther. */
 const stationScale = arenaScale * 6
-/** On a level at the station's mouth: how far behind the landmark its port sits, and how far along the hub's axis the port is, in the station's own units. */
-const mouthRange = 2200
-const portDepth = 79
+/** The station hub's radius and half its length, in the station's own units. */
+const hubRadius = 24
+const hubHalfLength = 73
 const planetRange = 34000
 /** Everything out by the station is pushed this many times farther and made this many times bigger, which looks identical but keeps it behind anything you can reach. */
 const farPush = 2
@@ -237,7 +237,7 @@ export function plateMetal() {
  * never shifts or grows as you fly, the way a planet doesn't; that is what makes it read as out of reach.
  * Returns a function that turns it slowly on its axis.
  */
-function buildStation(sky: THREE.Group, random: () => number) {
+function buildStation(sky: THREE.Group, random: () => number, distant: boolean) {
   const group = new THREE.Group()
   const hull = new Hull()
   const moon = 0xa1afa7, pale = 0xcbd2c9, iron = 0x627172, ink = 0x161d28, ember = 0xf3752a, blue = 0x4dcbdc
@@ -322,7 +322,7 @@ function buildStation(sky: THREE.Group, random: () => number) {
   }
   skin.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2))
   group.add(assembly)
-  recede(group)
+  if (distant) recede(group)
   sky.add(group)
   // The hull is built in place, so it turns about its own axis through its own center.
   const center = new Vector3().setFromMatrixPosition(stationFrame)
@@ -380,12 +380,17 @@ const parked: { offset: [number, number, number], heading: number, size: number 
 ]
 
 /** The landmark you fight around, solid, plus freighters parked out by the station. */
-function buildShips(level: Level, world: THREE.Group, sky: THREE.Group, obstacles: Obstacles, landmark: { colliders: Freighter['colliders'] }) {
+function buildShips(level: Level, world: THREE.Group, sky: THREE.Group | null, obstacles: Obstacles, landmark: { colliders: Freighter['colliders'] }) {
   const { model, colliders } = level.landmark()
   model.applyMatrix4(hauler)
   world.add(model)
   landmark.colliders = colliders
-  for (const { center, size } of colliders) obstacles.box(hauler.clone().multiply(new Matrix4().makeTranslation(...center)), ...size)
+  for (const { center, size, spin } of colliders) {
+    const frame = hauler.clone().multiply(new Matrix4().makeTranslation(...center))
+    if (spin) frame.multiply(new Matrix4().makeRotationX(spin))
+    obstacles.box(frame, ...size)
+  }
+  if (!sky) return
   const station = new Vector3().setFromMatrixPosition(stationFrame)
   for (const { offset, heading, size } of parked) {
     const copy = freighter().model
@@ -405,7 +410,7 @@ export function buildLevel(scene: THREE.Scene, level: Level) {
   const sky = space(random)
   const world = new THREE.Group()
   scene.add(sky, world)
-  scene.fog = new THREE.FogExp2(0x283966, .00105)
+  scene.fog = new THREE.FogExp2(0x283966, level.haze ?? .00105)
   const sun = new THREE.DirectionalLight(0xffebdf, 2.44)
   sun.position.set(-4, 6, 2)
   const rim = new THREE.DirectionalLight(0x649cff, 2.1)
@@ -415,24 +420,41 @@ export function buildLevel(scene: THREE.Scene, level: Level) {
   const far = new THREE.Group()
   const station = new Vector3().setFromMatrixPosition(stationFrame)
   far.matrixAutoUpdate = false
-  if (level.mouth) {
-    // Turn the station so the glowing port on the end of its hub faces you, and set that port a fixed way behind the landmark.
-    const size = stationScale * level.loom
-    const facing = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), stationBearing.clone().negate())
-    const center = arena.clone().addScaledVector(stationBearing, mouthRange + portDepth * size)
-    far.matrix.compose(center, facing, new Vector3(size, size, size)).multiply(stationFrame.clone().invert())
+  let turn = (_delta: number) => {}
+  let traffic = turn
+  if (level.dock) {
+    // You are at the station itself, so it is built for real around the landmark instead of hung in the sky:
+    // its hub runs straight back from the landmark, thruster at the far end, and its end face sits just behind
+    // the landmark's back wall. It is lit and fogged like everything else nearby.
+    const size = level.dock.hub / hubRadius
+    const center = new Vector3(-(level.dock.depth + hubHalfLength * size), 0, 0)
+    const seat = hauler.clone().multiply(new Matrix4().makeTranslation(center))
+    far.matrix.copy(seat).multiply(new Matrix4().makeRotationY(-Math.PI / 2)).multiply(new Matrix4().makeScale(size, size, size)).multiply(stationFrame.clone().invert())
+    world.add(far)
+    buildStation(far, random, false)
+    // The hub is solid: one long block, a little inside its twelve-sided skin.
+    obstacles.box(seat, hubHalfLength * 2 * size, level.dock.hub * 1.9, level.dock.hub * 1.9)
   } else {
     far.matrix.makeScale(farPush, farPush, farPush)
       .multiply(new Matrix4().makeTranslation(station))
       .multiply(new Matrix4().makeScale(level.loom, level.loom, level.loom))
       .multiply(new Matrix4().makeTranslation(station.clone().negate()))
+    sky.add(far)
+    turn = buildStation(far, random, true)
+    traffic = buildTraffic(far, random)
   }
-  sky.add(far)
-  const turn = buildStation(far, random)
-  const traffic = buildTraffic(far, random)
   const landmark: { colliders: Freighter['colliders'] } = { colliders: [] }
-  buildShips(level, world, far, obstacles, landmark)
+  buildShips(level, world, level.dock ? null : far, obstacles, landmark)
   const belt = new Hull()
+  // Loose rock keeps clear of the landmark, and of the station's hub on a level that has it.
+  const reach = Math.hypot(level.envelope.x, Math.max(-level.envelope.bottom, level.envelope.top), level.envelope.z)
+  const clearance = Math.max(190 * arenaScale, reach + 60)
+  const toLandmark = hauler.clone().invert(), probe = new Vector3()
+  const insideHub = (point: THREE.Vector3) => {
+    if (!level.dock) return false
+    probe.copy(point).applyMatrix4(toLandmark)
+    return probe.x < -level.dock.depth + 60 && Math.hypot(probe.y, probe.z) < level.dock.hub + 80
+  }
   const stone = (center: THREE.Vector3, radius: number) => {
     const rock = new THREE.IcosahedronGeometry(radius, radius > 8 ? 1 : 0)
     const vertices = rock.getAttribute('position')
@@ -452,16 +474,15 @@ export function buildLevel(scene: THREE.Scene, level: Level) {
     const angle = random() * tau, radius = 320 + random() * 540
     const center = new Vector3(Math.cos(angle) * radius, (random() - .5) * 340, Math.sin(angle) * radius)
     center.y += center.x * .31 - 52
-    if (center.distanceTo(arena) > 190 * arenaScale) stone(center, 1.2 + random() ** 5 * 24)
+    if (center.distanceTo(arena) > clearance && !insideHub(center)) stone(center, 1.2 + random() ** 5 * 24)
   }
   world.add(belt.build())
-  // Asteroids steer clear of a sphere around the landmark, whatever its shape.
-  const { x, bottom, top, z } = level.envelope
-  const drift = new Drift(world, obstacles, random, new THREE.Sphere(arena, Math.hypot(x, Math.max(-bottom, top), z) + 25))
+  // Asteroids steer clear of a sphere around the landmark, whatever its shape. None drift past the station itself.
+  const drift = level.dock ? null : new Drift(world, obstacles, random, new THREE.Sphere(arena, reach + 25))
   /** Everything in the level that moves on its own: asteroids, the station's turn, shuttle traffic. */
   const scenery = {
     update(delta: number) {
-      drift.update(delta)
+      drift?.update(delta)
       turn(delta)
       traffic(delta)
     },
