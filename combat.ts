@@ -419,7 +419,10 @@ export class Combat {
     } else {
       this.hit = this.kill = 1
       this.pauseFrame = Math.max(this.pauseFrame, drilled ? .095 : .042)
-      if (drilled) this.pilot.impact(1)
+      if (drilled) {
+        this.pilot.impact(1)
+        this.pilot.refund()
+      }
       this.sound.play('kill')
       this.combo = this.chainTime > 0 ? Math.min(8, this.combo + 1) : 1
       this.bestChain = Math.max(this.bestChain, this.combo)

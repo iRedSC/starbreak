@@ -379,6 +379,11 @@ export class Flight {
     this.punch = Math.max(this.punch, strength)
   }
 
+  /** A drill that destroys something pays for itself: one boost cell back at once. */
+  refund() {
+    this.cells = ([1, 2, 3, 3] as const)[this.cells]
+  }
+
   private spendBoost() {
     if (!this.cells) return false
     this.cells = ([0, 0, 1, 2] as const)[this.cells]
