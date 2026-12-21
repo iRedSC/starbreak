@@ -663,6 +663,95 @@ function lantern() {
   return insect
 }
 
+function hornet() {
+  const pitch = 0x19171b, brass = 0xc4a332, chitin = 0x514435, pollen = 0xffea86
+  const body = new Hull()
+  body.geometry(shellShape, pitch, shellAt(1.72, 1.56, 1.76, [0, .48, .08]))
+  for (const [height, depth, width, color] of [
+    [-.58, -1.19, 1.52, pitch], [-1.02, -1.55, 1.75, brass], [-1.42, -1.87, 1.68, pitch],
+    [-1.81, -2.16, 1.41, brass], [-2.12, -2.4, .99, pitch], [-2.39, -2.61, .59, brass],
+  ]) body.geometry(shellShape, color, shellAt(width, .53, .78, [0, height, depth]))
+  spine(body, chitin, [0, -2.42, -2.61], [0, -3.59, -3.46], .38, .008)
+  body.geometry(shellShape, brass, shellAt(1.81, 1.27, 1.13, [0, .39, 1.94]))
+  body.geometry(shellShape, pitch, shellAt(.85, .68, .66, [0, -.49, 2.82]))
+  for (const side of [-1, 1]) {
+    body.frame.makeScale(side, 1, 1)
+    body.geometry(shellShape, pitch, shellAt(.65, .98, .75, [1.21, .43, 2.22]))
+    body.geometry(shellShape, pollen, shellAt(.31, .61, .34, [1.34, .41, 2.67]), true)
+    body.face(brass, [[0, 1.54, 2.43], [1.69, 1.13, 2.62], [.63, .22, 3.09], [0, -.27, 3.32]], .43)
+    spine(body, pitch, [.49, 1.02, 2.91], [.87, 2.36, 2.58], .15, .09)
+    spine(body, chitin, [.87, 2.36, 2.58], [2.39, 2.87, 1.43], .11, .025)
+    for (const [reach, height, depth] of [[2.09, -1.11, 1.72], [2.69, -.53, .27], [3.13, .11, -1.18]]) {
+      const knee: Point = [reach, height, depth]
+      const foot: Point = [reach - .26, height - 1.36, depth + .39]
+      spine(body, pitch, [.89, -.28, depth * .65], knee, .27, .14)
+      spine(body, brass, knee, foot, .15, .055)
+      spine(body, chitin, foot, [reach - .72, height - 1.72, depth + .65], .08, .006)
+    }
+  }
+  const insect = body.build()
+  const wing = new Hull()
+  const tip: Point = [5.38, 2.03, -.81]
+  const fork: Point = [3.17, .82, -.47]
+  wing.face(0x665e62, [[0, 0, 0], [2.54, 1.69, -.38], [4.87, 2.26, -.73], tip, [4.56, .68, -.68], [2.12, -.31, -.32]], .12)
+  spine(wing, brass, [0, 0, 0], [2.54, 1.69, -.38], .17, .1)
+  spine(wing, brass, [2.54, 1.69, -.38], [4.87, 2.26, -.73], .1, .021)
+  spine(wing, pitch, [0, 0, 0], fork, .12, .07)
+  spine(wing, pitch, fork, tip, .07, .016)
+  spine(wing, pitch, fork, [2.12, -.31, -.32], .067, .026)
+  paired(insect, wing, 'fin', [.96, .85, .37])
+  const jaw = new Hull()
+  spine(jaw, chitin, [0, 0, 0], [.23, -.77, .42], .43, .31)
+  spine(jaw, bone, [.23, -.77, .42], [-.86, -1.18, .77], .32, .009)
+  spine(jaw, bone, [.14, -.56, .39], [-.43, -.61, .61], .19, .008)
+  paired(insect, jaw, 'jaw', [.81, -.36, 2.71])
+  return insect
+}
+
+function dragonfly() {
+  const gunmetal = 0x22293d, cobalt = 0x476ba9, silver = 0xbac9e2, iris = 0x91afff
+  const body = new Hull()
+  body.geometry(shellShape, cobalt, shellAt(1.21, 1.24, 1.79, [0, .14, .32]))
+  for (let segment = 0; segment < 9; segment++) {
+    const depth = -1.55 - segment * .75
+    const radius = .47 - Math.min(segment, 6) * .035
+    body.cylinder(gunmetal, [0, 0, depth], radius, .76, false, 8, radius * .84)
+    body.cylinder(cobalt, [0, 0, depth + .17], radius * 1.05, .33)
+    body.cylinder(silver, [0, 0, depth + .32], radius * 1.09, .065)
+  }
+  body.geometry(shellShape, gunmetal, shellAt(1.41, .93, .98, [0, .01, 2.13]))
+  body.geometry(shellShape, cobalt, shellAt(.68, .56, .59, [0, -.51, 2.89]))
+  for (const side of [-1, 1]) {
+    body.frame.makeScale(side, 1, 1)
+    body.geometry(shellShape, gunmetal, shellAt(1.04, 1.12, .96, [1, .45, 2.14]))
+    body.geometry(shellShape, cobalt, shellAt(.99, 1.03, .92, [1.07, .54, 2.29]))
+    body.geometry(shellShape, iris, shellAt(.91, .72, .73, [1.11, .83, 2.51]), true)
+    spine(body, gunmetal, [.52, -.53, 3.04], [.17, -1.01, 3.52], .24, .034)
+    for (const [reach, depth] of [[1.33, 1.52], [1.76, .44], [2.17, -.61]]) {
+      const knee: Point = [reach, -1.37, depth]
+      const claw: Point = [reach * .47, -2.07, depth + 1.02]
+      spine(body, gunmetal, [.58, -.33, depth], knee, .16, .089)
+      spine(body, cobalt, knee, claw, .11, .044)
+      spine(body, silver, claw, [claw[0] - .16, -1.77, claw[2] + .26], .05, .004)
+    }
+  }
+  const insect = body.build()
+  for (const side of [1, -1]) {
+    const wing = new Hull()
+    const edge = (span: number, chord: number): Point => [span, side * (.18 * span + .37 * chord), .08 * span + chord]
+    const root = edge(0, 0), node = edge(2.54, .49), tip = edge(5.62, .08)
+    wing.face(side > 0 ? silver : 0x899ab9, [root, node, edge(5.14, .41), tip, edge(5.17, -.36), edge(2.13, -.64)], .06)
+    spine(wing, gunmetal, root, node, .094, .057)
+    spine(wing, cobalt, node, edge(5.14, .41), .061, .035)
+    spine(wing, gunmetal, root, tip, .056, .015)
+    for (const span of [2.54, 3.41, 4.28, 5.14]) {
+      spine(wing, steel, edge(span, .41), edge(span - .42, -.36), .032, .016)
+    }
+    paired(insect, wing, 'fin', [.78, .22 + side * .43, .16 + side * .84])
+  }
+  return insect
+}
+
 export const swarm = {
   wasp: wasp(),
   moth: moth(),
@@ -671,6 +760,8 @@ export const swarm = {
   weaver: weaver(),
   mantis: mantis(),
   lantern: lantern(),
+  hornet: hornet(),
+  dragonfly: dragonfly(),
 }
 
 /** The ship a fly is carrying, and the one that flies back to you when the fly dies. */

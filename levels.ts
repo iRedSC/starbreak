@@ -2,15 +2,17 @@ import { fuelDepot } from './depot'
 import { drydock } from './drydock'
 import { relayArray } from './relay'
 import { freighter, type Freighter } from './freighter'
-import type { Species } from './swarm'
+import type { Envelope, Species } from './swarm'
 
 export type Level = {
   /** Shown in the header and on the card when you arrive. */
   sector: string
   name: string
   music: string
-  /** The solid structure the fight happens around. Bug routes assume it fits the freighter's envelope. */
+  /** The solid structure the fight happens around. */
   landmark: () => Freighter
+  /** The box the landmark fits inside, in its own space. Bug routes are generated around it. */
+  envelope: Envelope
   /** How many times larger the station looms than it does from level 1. */
   loom: number
   /** Reinforcement waves, in order. */
@@ -25,6 +27,7 @@ export const levels: readonly Level[] = [
     name: 'Freighter lane',
     music: '/string-duel-in-orbit.mp3',
     landmark: freighter,
+    envelope: { x: 68, bottom: -45, top: 63, z: 210 },
     loom: 1,
     par: 210,
     wings: [
@@ -42,6 +45,7 @@ export const levels: readonly Level[] = [
     name: 'Dry dock',
     music: '/dust-and-determination.mp3',
     landmark: drydock,
+    envelope: { x: 80, bottom: -85, top: 85, z: 135 },
     loom: 1.8,
     par: 240,
     // New here: the mantis, which lunges. Two flies arrive together in the fifth wave: the first chance at a double capture.
@@ -60,17 +64,18 @@ export const levels: readonly Level[] = [
     name: 'Fuel depot',
     music: '/string-duel-in-orbit.mp3',
     landmark: fuelDepot,
+    envelope: { x: 72, bottom: -115, top: 115, z: 72 },
     loom: 2.6,
     par: 260,
-    // New here: the weaver (B). A weaver and a fly arrive together in the fifth wave, for a mixed capture.
+    // New here: the hornet, which corkscrews and fires a bracketing pair.
     wings: [
-      ['wasp', 'wasp', 'weaver', 'wasp', 'moth', 'wasp'],
-      ['beetle', 'moth', 'mantis', 'beetle', 'wasp', 'wasp'],
-      ['wasp', 'weaver', 'wasp', 'moth', 'wasp', 'weaver', 'wasp'],
-      ['beetle', 'fly', 'wasp', 'weaver', 'beetle', 'moth'],
-      ['wasp', 'wasp', 'mantis', 'moth', 'moth', 'wasp', 'beetle'],
-      ['beetle', 'weaver', 'moth', 'beetle', 'fly', 'mantis'],
-      ['wasp', 'wasp', 'beetle', 'weaver', 'moth', 'wasp', 'beetle', 'wasp'],
+      ['wasp', 'hornet', 'wasp', 'hornet', 'moth', 'wasp'],
+      ['beetle', 'moth', 'mantis', 'beetle', 'fly', 'wasp'],
+      ['hornet', 'wasp', 'hornet', 'moth', 'wasp', 'hornet', 'wasp'],
+      ['beetle', 'fly', 'wasp', 'mantis', 'beetle', 'fly'],
+      ['wasp', 'hornet', 'mantis', 'moth', 'moth', 'hornet', 'beetle'],
+      ['beetle', 'hornet', 'moth', 'beetle', 'fly', 'mantis'],
+      ['wasp', 'hornet', 'beetle', 'hornet', 'moth', 'wasp', 'beetle', 'hornet'],
     ],
   },
   {
@@ -78,17 +83,18 @@ export const levels: readonly Level[] = [
     name: 'Relay array',
     music: '/dust-and-determination.mp3',
     landmark: relayArray,
+    envelope: { x: 150, bottom: -32, top: 48, z: 150 },
     loom: 3.6,
     par: 280,
-    // New here: the lantern (C). All three captors appear, so every mix is possible.
+    // New here: the dragonfly, which darts and fires a stream of three.
     wings: [
-      ['wasp', 'wasp', 'lantern', 'wasp', 'moth', 'wasp'],
-      ['beetle', 'moth', 'weaver', 'beetle', 'mantis', 'wasp'],
-      ['wasp', 'lantern', 'wasp', 'moth', 'wasp', 'lantern', 'wasp'],
-      ['beetle', 'fly', 'wasp', 'lantern', 'beetle', 'mantis'],
-      ['wasp', 'wasp', 'weaver', 'moth', 'moth', 'wasp', 'lantern'],
-      ['beetle', 'lantern', 'moth', 'mantis', 'fly', 'beetle', 'wasp'],
-      ['wasp', 'lantern', 'beetle', 'weaver', 'moth', 'mantis', 'beetle', 'wasp'],
+      ['wasp', 'dragonfly', 'wasp', 'dragonfly', 'moth', 'wasp'],
+      ['beetle', 'hornet', 'mantis', 'beetle', 'fly', 'hornet'],
+      ['dragonfly', 'wasp', 'hornet', 'moth', 'dragonfly', 'wasp', 'wasp'],
+      ['beetle', 'fly', 'dragonfly', 'mantis', 'beetle', 'fly'],
+      ['wasp', 'hornet', 'dragonfly', 'moth', 'moth', 'mantis', 'dragonfly'],
+      ['beetle', 'dragonfly', 'moth', 'mantis', 'fly', 'beetle', 'hornet'],
+      ['wasp', 'dragonfly', 'beetle', 'hornet', 'moth', 'mantis', 'beetle', 'dragonfly'],
     ],
   },
 ]

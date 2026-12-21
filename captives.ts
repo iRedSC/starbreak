@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { SoftBeam } from './beam'
 import { kindColor } from './lives'
 import { captive } from './models'
 import { captorKind, type Raider } from './swarm'
@@ -7,9 +8,8 @@ const orbitGap = 14
 const orbitRate = 1.4
 const orbitAcross = new THREE.Vector3(1, 0, 0)
 const orbitOver = new THREE.Vector3(0, .35, 1).normalize()
-const strand = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, .5)
 
-type Held = { ship: THREE.Object3D, tether: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial> }
+type Held = { ship: THREE.Object3D, tether: SoftBeam }
 
 /**
  * The ships captors are carrying. A ship caught in a tractor beam ends up here:
@@ -30,7 +30,7 @@ export class Captives {
     if (this.held.has(enemy)) return false
     const ship = captive.clone()
     ship.position.copy(from)
-    const tether = new THREE.Mesh(strand, new THREE.MeshBasicMaterial({ color: kindColor[captorKind[enemy.species] ?? 'A'], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }))
+    const tether = new SoftBeam('shaft', kindColor[captorKind[enemy.species] ?? 'A'])
     this.group.add(ship, tether)
     this.held.set(enemy, { ship, tether })
     return true
@@ -59,10 +59,7 @@ export class Captives {
       this.ahead.copy(orbitAcross).multiplyScalar(-Math.sin(angle)).addScaledVector(orbitOver, Math.cos(angle))
       ship.lookAt(this.ahead.negate().add(ship.position))
       ship.rotateZ(-.5)
-      tether.material.opacity = .45 + .15 * Math.sin(time * 11)
-      tether.position.copy(enemy.position)
-      tether.lookAt(ship.position)
-      tether.scale.set(.3, .3, enemy.position.distanceTo(ship.position))
+      tether.shine(enemy.position, ship.position, .5, .9, .8, time)
     }
   }
 

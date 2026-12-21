@@ -442,7 +442,9 @@ export function buildLevel(scene: THREE.Scene, level: Level) {
     if (center.distanceTo(arena) > 190 * arenaScale) stone(center, 1.2 + random() ** 5 * 24)
   }
   world.add(belt.build())
-  const drift = new Drift(world, obstacles, random, new THREE.Sphere(arena, 235))
+  // Asteroids steer clear of a sphere around the landmark, whatever its shape.
+  const { x, bottom, top, z } = level.envelope
+  const drift = new Drift(world, obstacles, random, new THREE.Sphere(arena, Math.hypot(x, Math.max(-bottom, top), z) + 25))
   /** Everything in the level that moves on its own: asteroids, the station's turn, shuttle traffic. */
   const scenery = {
     update(delta: number) {

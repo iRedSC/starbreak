@@ -21,6 +21,10 @@ type Bolt = { mesh: THREE.Mesh, velocity: THREE.Vector3, remaining: number }
 const windup = .48
 const speed = 205
 const impactRadius = 5.5
+/** Half the gap between a hornet's two shots. Wide enough to sit between them, narrow enough that a small sidestep is hit. */
+const bracket = 13
+/** Distance between the three shots of a dragonfly's stream. */
+const streamGap = 30
 
 function leadTime(offset: THREE.Vector3, velocity: THREE.Vector3, speed: number) {
   const closing = speed * speed - velocity.lengthSq()
@@ -55,25 +59,41 @@ export class Barrage {
 
   constructor(private group: THREE.Group) {}
 
+  /**
+   * Every bug fires the same bolt at the same speed; what differs is how many and where.
+   * Wasp: one, straight at you. Beetle: one, at where you will be. Moth: three in a fan.
+   * Hornet: two side by side, passing either side of you. Dragonfly: three in a row, one after another.
+   */
   private fire(enemy: Raider, pilot: Flight, obstacles: Obstacles) {
     const direction = pilot.position.clone().sub(enemy.position)
-    const aims = [direction]
+    const side = new Vector3().crossVectors(direction, UP)
+    if (side.lengthSq() < .01) side.set(1, 0, 0)
+    // Each shot: where it starts relative to the bug, and where it is aimed relative to that start.
+    const shots: { from: THREE.Vector3, aim: THREE.Vector3 }[] = []
+    const centre = new Vector3()
     if (enemy.species === 'beetle') {
       const turn = leadTurn(direction, this.recentVelocity, pilot.velocity, speed)
       if (turn) direction.copy(turn)
       else direction.addScaledVector(pilot.velocity, leadTime(direction, pilot.velocity, speed))
+      shots.push({ from: centre, aim: direction })
     } else if (enemy.species === 'moth') {
-      const side = new Vector3().crossVectors(direction, UP)
-      if (side.lengthSq() < .01) side.set(1, 0, 0)
       side.setLength(Math.max(14, direction.length() * .15))
-      aims.push(direction.clone().add(side), direction.clone().sub(side))
-    }
-    for (const aim of aims) {
+      shots.push({ from: centre, aim: direction }, { from: centre, aim: direction.clone().add(side) }, { from: centre, aim: direction.clone().sub(side) })
+    } else if (enemy.species === 'hornet') {
+      // Parallel, so the gap between them stays the same all the way: holding still is safe, a small sidestep is not.
+      side.setLength(bracket)
+      shots.push({ from: side.clone(), aim: direction }, { from: side.clone().negate(), aim: direction.clone() })
+    } else if (enemy.species === 'dragonfly') {
+      const back = direction.clone().setLength(-streamGap)
+      for (let shot = 0; shot < 3; shot++) shots.push({ from: back.clone().multiplyScalar(shot), aim: direction.clone() })
+    } else shots.push({ from: centre, aim: direction })
+    for (const { from, aim } of shots) {
+      const start = from.add(enemy.position)
       const reach = aim.length() + 120
-      const remaining = obstacles.distance(enemy.position, aim.normalize(), reach)
+      const remaining = obstacles.distance(start, aim.normalize(), reach)
       const mesh = plasma.clone()
-      mesh.position.copy(enemy.position)
-      mesh.lookAt(enemy.position.clone().add(aim))
+      mesh.position.copy(start)
+      mesh.lookAt(start.clone().add(aim))
       this.group.add(mesh)
       this.bolts.push({ mesh, velocity: aim.multiplyScalar(speed), remaining })
     }

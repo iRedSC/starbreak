@@ -20,7 +20,7 @@ const requested = Number(new URLSearchParams(location.search).get('level')) - 1
 let stage = Number.isInteger(requested) && requested >= 0 && requested < levels.length ? requested : 0
 let world = buildLevel(scene, levels[stage])
 let pilot = new Flight(scene, world.obstacles, sound)
-let battle = new Combat(scene, pilot, world.obstacles, sound, levels[stage].wings)
+let battle = new Combat(scene, pilot, world.obstacles, sound, levels[stage])
 /** The score you arrived at this level with, which a retry gives back. */
 let entryScore = 0
 /** 'cleared' is the bonus tally over the live scene; 'jumping' is the flight out to the next level. */
@@ -82,7 +82,7 @@ function enter(index: number, score: number, life?: LifeState) {
   const level = levels[index]
   world = buildLevel(scene, level)
   pilot = new Flight(scene, world.obstacles, sound, life)
-  battle = new Combat(scene, pilot, world.obstacles, sound, level.wings, score)
+  battle = new Combat(scene, pilot, world.obstacles, sound, level, score)
   sound.track(level.music)
   element('sector').textContent = level.sector
   element('place').textContent = level.name

@@ -6,10 +6,10 @@ import { hauler, type Obstacles } from './orbit'
 import { drillSpeed, type Flight } from './flight'
 
 export type Species = keyof typeof swarm
-const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 4.3, lantern: 5 }
-const durability: Record<Species, Integrity> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5 }
+const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 4.3, lantern: 5, hornet: 3.6, dragonfly: 3.4 }
+const durability: Record<Species, Integrity> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5, hornet: 2, dragonfly: 2 }
 /** Body radius in model units, before scaling. */
-const girth: Record<Species, number> = { wasp: 5.1, moth: 5.1, beetle: 4.2, fly: 4.6, weaver: 4.3, mantis: 4.2, lantern: 4.4 }
+const girth: Record<Species, number> = { wasp: 5.1, moth: 5.1, beetle: 4.2, fly: 4.6, weaver: 4.3, mantis: 4.2, lantern: 4.4, hornet: 5, dragonfly: 4.6 }
 /** Bugs that steal your ship with a tractor beam instead of shooting it, and the upgrade their rescued ship gives. */
 export const captorKind: Partial<Record<Species, Kind>> = { fly: 'A', weaver: 'B', lantern: 'C' }
 /** Where a captor's attack leaves its body, in model space. */
@@ -25,36 +25,81 @@ const hover = {
 } as const
 type Hoverer = keyof typeof hover
 export const hovers = (species: Species): species is Hoverer => species in hover
+/** Bugs that choose their own position relative to you, instead of flying a route around the landmark. */
+const roams = (species: Species): species is Hoverer | 'dragonfly' => hovers(species) || species === 'dragonfly'
+/** The dragonfly dashes to a new spot near you this often, at this speed, and hangs there in between. */
+const dartEvery = 1.5
+const dartPace = 215
+const dartRange = 165
 const transitTime = .94
 type Transit = { trail: typeof warpTrail, axis: Quaternion, offset: Vector3, landing: number }
 const tau = Math.PI * 2
 const phrase = 8.4
 /**
- * Everything below is laid out in the freighter's own space: +X is the hangar side facing the
- * spawn, +Y is up out of the spine, the bow is toward -Z. The hull spans about ±67 X, -37..57 Y, ±210 Z.
+ * Everything below is laid out in the landmark's own space: +X is the side facing the spawn,
+ * +Y is up, and its long axis is Z.
  */
 const haulerTurn = new Quaternion().setFromRotationMatrix(hauler)
-const onHauler = (x: number, y: number, z: number) => new Vector3(x, y, z).applyMatrix4(hauler)
 
-/** Opening formation perched in a line above the spine, silhouetted against the sky. */
+/** The box a landmark fits inside, in its own space. Every bug route is generated from it. */
+export type Envelope = { x: number, bottom: number, top: number, z: number }
+
+/** Opening formation: [species, toward the viewer, height above the landmark's top, along its length as a fraction, side]. */
 const formation: [Species, number, number, number, -1 | 1][] = [
-  ['wasp', 34, 128, -60, 1], ['beetle', 40, 112, 95, 1],
-  ['moth', 14, 148, -150, -1], ['wasp', 34, 138, 25, -1],
-  ['moth', 14, 152, 150, 1], ['beetle', 44, 108, -155, -1],
+  ['wasp', 34, 81, -.29, 1], ['beetle', 40, 65, .45, 1],
+  ['moth', 14, 101, -.71, -1], ['wasp', 34, 91, .12, -1],
+  ['moth', 14, 105, .71, 1], ['beetle', 44, 61, -.74, -1],
 ]
+const lapAhead = new Vector3()
 
-/**
- * One lap around the hull: a low pass along the near (hangar) face, up around the bow,
- * back over the top of the spine, and down around the stern. Never hides behind the ship.
- */
-function hullLap(angle: number, out: Vector3) {
-  return out.set(49 + 69 * Math.cos(angle), 47.5 - 57.5 * Math.cos(angle), -265 * Math.sin(angle))
+/** The flight routes around one landmark, sized to its envelope. */
+export class Course {
+  private nearX: number
+  private farX: number
+  private lowY: number
+  private highY: number
+  private reach: number
+  private middle: number
+  private spread: number
+
+  constructor(envelope: Envelope) {
+    this.nearX = envelope.x + 51
+    this.farX = -.3 * envelope.x
+    this.middle = (envelope.bottom + envelope.top) / 2
+    this.lowY = this.middle - 20
+    this.highY = envelope.top + 48
+    this.reach = envelope.z + 55
+    // A short landmark still gets a formation wide enough that the bugs do not sit on top of each other.
+    this.spread = Math.max(envelope.z, 125)
+    this.slots = formation.map(([species, toward, above, along, side]) =>
+      ({ species, side, start: new Vector3(toward, envelope.top + above, along * this.spread).applyMatrix4(hauler) }))
+  }
+
+  /** Where each bug of the opening formation perches, above the landmark and silhouetted against the sky. */
+  readonly slots: { species: Species, side: -1 | 1, start: Vector3 }[]
+
+  /**
+   * One lap around the landmark, in its own space: a low pass along the near face, up around one end,
+   * back over the top, and down around the other end. Never hides behind it.
+   */
+  lap(angle: number, out: Vector3) {
+    const turn = Math.cos(angle)
+    return out.set(
+      (this.nearX + this.farX) / 2 + (this.nearX - this.farX) / 2 * turn,
+      (this.lowY + this.highY) / 2 - (this.highY - this.lowY) / 2 * turn,
+      -this.reach * Math.sin(angle),
+    )
+  }
+
+  /** The direction pointing away from the landmark's long axis at `point`. */
+  outward(point: Vector3, out: Vector3) {
+    return out.set(point.x, point.y - this.middle - 5, 0).normalize()
+  }
 }
-const lapAhead = new Vector3(), lapOut = new Vector3()
 
-function formationOffset(time: number, species: 'wasp' | 'moth', side: number, out: Vector3) {
+function formationOffset(time: number, species: Species, side: number, out: Vector3) {
   const beat = time * tau / phrase
-  const wasp = species === 'wasp'
+  const wasp = species !== 'moth'
   const progress = MathUtils.smoothstep(time % phrase, wasp ? .28 : 1.36, wasp ? 5.86 : 7.46)
   const angle = tau * progress
   const open = 1 - Math.cos(angle)
@@ -72,11 +117,14 @@ class StationRun {
   private clock = 0
   private nextDive = 4.2
   private pass: { heading: Vector3, remaining: number } | null = null
+  private outward = new Vector3()
+  private beside = new Vector3()
 
-  constructor(private phase: number, private direction: number, private path: 'patrol' | 'dive' | 'glide') {}
+  /** `twist` is the hornet's lap: the wasp's route with a corkscrew wound around it, and no dives. */
+  constructor(private course: Course, private phase: number, private direction: number, private path: 'patrol' | 'dive' | 'glide' | 'twist') {}
 
   get diving() { return this.pass !== null }
-  get pace() { return this.path === 'glide' ? 118 : 154 }
+  get pace() { return this.path === 'glide' ? 118 : this.path === 'twist' ? 185 : 154 }
 
   /** Break off a dive, for example after clipping the hull. */
   abort() {
@@ -93,14 +141,20 @@ class StationRun {
     const sweep = (this.clock - curling * .88) * (glide ? .74 : .46)
     const arc = glide ? .51 * Math.sin(sweep) : sweep * (this.path === 'patrol' ? .72 : 1)
     const angle = this.phase + this.direction * (arc + .23 * Math.sin(curl))
-    hullLap(angle, out)
-    const ahead = hullLap(angle + .01 * this.direction, lapAhead).sub(out).normalize()
-    const outward = lapOut.set(out.x, out.y - 15, 0).normalize()
+    this.course.lap(angle, out)
+    const ahead = this.course.lap(angle + .01 * this.direction, lapAhead).sub(out).normalize()
+    const outward = this.course.outward(out, this.outward)
     // Entry loop-the-loop, rolling outward away from the hull so it never clips the ship.
     const loop = 34
     out.addScaledVector(ahead, loop * Math.sin(curl)).addScaledVector(outward, loop * (1 - Math.cos(curl)))
     const swell = 9 * Math.sin(angle * 3) + (glide ? 26 * Math.sin(2 * sweep) + 16 * (1 - Math.cos(sweep)) : 0)
-    return out.addScaledVector(outward, swell).applyMatrix4(hauler)
+    out.addScaledVector(outward, swell)
+    if (this.path === 'twist') {
+      // A corkscrew around the route: always on the far side of it from the landmark or beside it, never inside.
+      const wind = this.clock * 3.1
+      out.addScaledVector(outward, 20 * (1 + Math.cos(wind))).addScaledVector(this.beside.crossVectors(ahead, outward), 20 * Math.sin(wind))
+    }
+    return out.applyMatrix4(hauler)
   }
 
   start() { return this.route(new Vector3()) }
@@ -152,6 +206,8 @@ export class Raider {
   private shedDelay = 0
   private transit: Transit | null = null
   private braced = false
+  private dartAt = 0
+  private readonly perch = new Vector3()
   private bank = 0
   private pitch = 0
   flash = 0
@@ -195,15 +251,23 @@ export class Raider {
     this.body.lookAt(eye)
     const bank = this.bank * (1 - .5 * charging)
     this.body.rotateX(this.pitch)
-    if (this.species === 'wasp') {
+    if (this.species === 'wasp' || this.species === 'hornet') {
       this.body.rotateZ(bank + Math.sin(time * 4.5 + this.index) * .09)
       const beat = Math.sin(time * 32 + this.index)
+      const flap = this.species === 'hornet' ? .55 + beat * .25 : .29 + beat * .53
       for (const fin of this.fins) {
         fin.rotation.z = beat * .18 * fin.scale.x
-        fin.rotation.y = (this.diving ? 1.04 : .29 + beat * .53) * fin.scale.x
+        fin.rotation.y = (this.diving ? 1.04 : flap) * fin.scale.x
       }
       const twitch = Math.max(0, Math.sin(time * 5 + this.index)) ** 6
       for (const jaw of this.jaws) jaw.rotation.z = (.09 + twitch * .24 + charging * .6 + (this.diving ? .45 : 0)) * jaw.scale.x
+    } else if (this.species === 'dragonfly') {
+      // Four wings shimmering flat out to the sides; the body barely rolls, even mid-dash.
+      this.body.rotateZ(bank * .4)
+      this.fins.forEach((fin, wing) => {
+        fin.rotation.z = Math.sin(time * 58 + this.index + wing * 1.7) * .25 * fin.scale.x
+        fin.rotation.y = .15 * fin.scale.x
+      })
     } else if (this.species === 'moth') {
       this.body.rotateZ(bank * .67 + Math.sin(time * 1.4 + this.index) * .18)
       const stroke = Math.sin(time * 5.3 - this.index * .38)
@@ -311,6 +375,17 @@ export class Raider {
     if (this.run) {
       goal = this.run.steer(position, pilot, velocity, obstacles, delta, this.goal)
       pace = this.run.pace
+    } else if (this.species === 'dragonfly') {
+      // Dashes to a spot near where you are heading, hangs there dead still, then dashes again.
+      if (time >= this.dartAt) {
+        this.dartAt = time + dartEvery
+        this.perch.randomDirection()
+        this.perch.y *= .5
+        this.perch.setLength(dartRange).add(pilot.position).addScaledVector(pilot.velocity, .7)
+      }
+      goal = this.perch
+      pace = dartPace
+      velocity.copy(goal).sub(position).multiplyScalar(1 / delta).clampLength(0, pace)
     } else if (hovers(this.species)) {
       const { range, sway, close, retreat, drift, turn } = hover[this.species]
       const phase = time * tau / phrase + (this.side < 0 ? Math.PI : 0)
@@ -355,10 +430,10 @@ export class Raider {
   }
 }
 
-export function createSwarm() {
-  const enemies = formation.map(([species, x, y, z, side], index) => new Raider(species, index, onHauler(x, y, z), side))
+export function createSwarm(course: Course) {
+  const enemies = course.slots.map(({ species, start, side }, index) => new Raider(species, index, start, side))
   for (const phase of [3.34, 3.55]) {
-    const run = new StationRun(phase, 1, 'patrol')
+    const run = new StationRun(course, phase, 1, 'patrol')
     enemies.push(new Raider('wasp', enemies.length, run.start(), 1, run))
   }
   return enemies
@@ -371,7 +446,7 @@ export class Reinforcements {
   private member = 0
   private next = 3.6
   private launched = 0
-  constructor(private openingSize: number, private wings: readonly (readonly Species[])[]) {
+  constructor(private openingSize: number, private wings: readonly (readonly Species[])[], private course: Course) {
     this.total = wings.reduce((sum, wing) => sum + wing.length, 0)
     this.waveCount = 1 + wings.length
   }
@@ -385,11 +460,12 @@ export class Reinforcements {
     if (this.exhausted || active >= 16 || (time < this.next && !early)) return
     const direction = this.wing % 2 ? -1 : 1
     const species = this.wings[this.wing][this.member]
-    // Wasps lap the whole hull; moths sweep back and forth along the near face, one half each.
-    const glide = species !== 'wasp'
-    const run = new StationRun(glide ? direction * .45 : direction > 0 ? 2.61 : 4.28, direction, glide ? 'glide' : 'dive')
-    const enemy = new Raider(species, this.openingSize + this.launched++, run.start(), this.member % 2 ? -1 : 1, hovers(species) ? undefined : run)
-    // Streak in past whichever end of the freighter is nearer, rising away from it, so nothing arrives through the hull.
+    // Wasps and hornets lap the whole landmark; moths sweep back and forth along its near face, one half each.
+    const laps = species === 'wasp' || species === 'hornet'
+    const path = species === 'wasp' ? 'dive' : species === 'hornet' ? 'twist' : 'glide'
+    const run = new StationRun(this.course, laps ? (direction > 0 ? 2.61 : 4.28) : direction * .45, direction, path)
+    const enemy = new Raider(species, this.openingSize + this.launched++, run.start(), this.member % 2 ? -1 : 1, roams(species) ? undefined : run)
+    // Streak in past whichever end of the landmark is nearer, rising away from it, so nothing arrives through the hull.
     const spread = (this.member % 3 - 1) * .19
     enemy.beamIn(time, new Vector3(.2 + spread * .5, .3 + spread, -direction).normalize().applyQuaternion(haulerTurn))
     this.member++

@@ -3,6 +3,7 @@ import type { Flight } from './flight'
 import type { Obstacles } from './orbit'
 import { captorKind, type Raider } from './swarm'
 import { kindColor } from './lives'
+import { SoftBeam } from './beam'
 import type { Sound } from './sound'
 import type { Captives } from './captives'
 import { glow } from './models'
@@ -71,18 +72,15 @@ export function step(beam: Beam, signal: Signal): Beam {
   }
 }
 
-const additive = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false } as const
 const white = new THREE.Color(0xffffff)
-const shaft = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, .5)
-/** A unit cone: its far end has radius 1 at z = 1, and it narrows to the neck at the fly. */
-const sleeve = new THREE.CylinderGeometry(1, .05, 1, 24, 1, true).rotateX(Math.PI / 2).translate(0, 0, .5)
+const sight = new THREE.Color(0xff3b6b)
 
 type Rig = {
   beam: Beam
   /** The color of the upgrade this captor's ship would give you; its cone is this color. */
   tone: THREE.Color
-  ray: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>
-  tube: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>
+  ray: SoftBeam
+  tube: SoftBeam
   mark: THREE.Sprite
   /** When the open beam's hum should next sound. */
   hum: number
@@ -98,9 +96,10 @@ export class Tractor {
   constructor(private group: THREE.Group, private captives: Captives) {}
 
   private adopt(enemy: Raider, time: number) {
-    const ray = new THREE.Mesh(shaft, new THREE.MeshBasicMaterial({ color: 0xff3b6b, ...additive }))
     const tone = new THREE.Color(kindColor[captorKind[enemy.species] ?? 'A'])
-    const tube = new THREE.Mesh(sleeve, new THREE.MeshBasicMaterial({ color: tone, side: THREE.DoubleSide, ...additive }))
+    const ray = new SoftBeam('shaft', sight)
+    const tube = new SoftBeam('cone', tone)
+    ray.visible = tube.visible = false
     const mark = glow(this.group, 0xff3b6b, 12, [0, 0, 0])
     this.group.add(ray, tube)
     const rig: Rig = { beam: { stage: 'resting', until: time + firstAim }, tone, ray, tube, mark, hum: 0 }
@@ -189,57 +188,46 @@ export class Tractor {
   }
 
   private draw(rig: Rig, beam: Exclude<Beam, { stage: 'resting' | 'holding' }>, origin: THREE.Vector3, direction: THREE.Vector3, length: number, time: number) {
-    const { ray, tube, mark } = rig
+    const { ray, tube, mark, tone } = rig
     const end = this.offset.copy(origin).addScaledVector(direction, length)
     const width = coneWidth(length)
     ray.visible = true
-    ray.position.copy(origin)
-    ray.lookAt(end)
-    tube.position.copy(origin)
-    tube.quaternion.copy(ray.quaternion)
     mark.position.copy(beam.spot)
     switch (beam.stage) {
       case 'aiming':
         // A thin red sighting laser with a bright dot where it is pointing.
-        ray.material.color.set(0xff3b6b)
-        ray.material.opacity = .75
-        ray.scale.set(.4, .4, length)
+        ray.tint.copy(sight)
+        ray.shine(origin, end, .6, 1.1, 0, time)
         tube.visible = false
         mark.visible = true
         mark.scale.setScalar(12 + Math.sin(time * 9) * 2)
         break
       case 'locking': {
-        // The warning: the laser stops moving, strobes white, and the cone's full width swells into view.
+        // The warning: the laser stops moving and throbs faster and faster while the cone's full width swells into view.
         const charge = 1 - (beam.until - time) / lockTime
-        const strobe = Math.floor(time * 14) % 2
-        ray.material.color.set(strobe ? 0xffffff : rig.tone)
-        ray.material.opacity = 1
-        ray.scale.set(1.4, 1.4, length)
+        const throb = .5 + .5 * Math.sin(charge * charge * 60)
+        ray.tint.copy(tone).lerp(white, throb)
+        ray.shine(origin, end, 1.2 + charge, 1.5, 0, time)
         tube.visible = true
-        tube.material.opacity = .05 + .12 * strobe
-        tube.scale.set(width * charge, width * charge, length)
+        tube.shine(origin, end, width * (.15 + .85 * charge), .2 + .5 * throb * charge, .5, time)
         mark.visible = true
-        mark.scale.setScalar(26)
+        mark.scale.setScalar(18 + 10 * throb)
         break
       }
       case 'pulling':
-        ray.material.color.copy(rig.tone).lerp(white, .7)
-        ray.material.opacity = .9
-        ray.scale.set(3.4, 3.4, length)
+        ray.tint.copy(tone).lerp(white, .6)
+        ray.shine(origin, end, 3, 1.1, .6, time)
         tube.visible = true
-        tube.material.opacity = .3 + .1 * Math.sin(time * 40)
-        tube.scale.set(width, width, length)
+        tube.shine(origin, end, width, 1, 1, time)
         mark.visible = false
         break
       case 'closing': {
         // The beam winds down: the cone pinches shut and fades instead of blinking out.
         const left = Math.max(0, (beam.until - time) / closeTime)
-        ray.material.color.copy(rig.tone)
-        ray.material.opacity = .9 * left
-        ray.scale.set(3.4 * left, 3.4 * left, length)
+        ray.tint.copy(tone)
+        ray.shine(origin, end, 3 * left, left, .6, time)
         tube.visible = true
-        tube.material.opacity = .3 * left * left
-        tube.scale.set(width * left, width * left, length)
+        tube.shine(origin, end, width * (.2 + .8 * left), left * left, 1, time)
         mark.visible = false
         break
       }

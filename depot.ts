@@ -20,28 +20,21 @@ export function fuelDepot(): Freighter {
     lights.push(center)
   }
 
-  solid(coal, [0, -31, 0], [16, 10, 416])
-  for (const side of [-1, 1]) {
-    const across = side * 11
-    hull.cylinder(side > 0 ? oxide : teal, [across, -30, 0], 3.6, 415, false, 12)
-    colliders.push({ center: [across, -30, 0], size: [6.6, 6.6, 415] })
-    for (let depth = -200; depth <= 200; depth += 20) {
-      hull.cylinder(iron, [across, -30, depth], 4.1, 2.4, false, 12)
-      hull.box(iron, [side * 7, -35, depth], [3, 3, 19.6])
-      hull.box(yellow, [side * 7, -25.8, depth], [2, 1, 8])
-      hull.box(iron, [side * 8.4, -31, depth], [1.6, 2, 20], false, [side * .42, 0, 0])
+  const drum = (center: Point, axis: 'up' | number, radius: number, length: number, paint: number, mark = 0) => {
+    if (axis === 'up') hull.frame.makeRotationX(-Math.PI / 2)
+    else hull.frame.makeRotationY(axis * Math.PI / 2)
+    hull.frame.setPosition(...center)
+    const cut = radius > 16 ? 8 : 5
+    const bounds = (across: number, rise: number) => {
+      const size: Point = axis === 'up' ? [2 * across, length + 1.5, 2 * rise]
+        : axis % 2 ? [length + 1.5, 2 * rise, 2 * across] : [2 * across, 2 * rise, length + 1.5]
+      const offset = new THREE.Vector3(0, 0, .25).applyMatrix4(hull.frame)
+      colliders.push({ center: [offset.x, offset.y, offset.z], size })
     }
-  }
-
-  const drum = (side: number, depth: number, large: boolean, paint: number, mark: number) => {
-    const radius = large ? 26 : 12, cut = large ? 9 : 6
-    const height = large ? 6 : -8, length = large ? 46 : 37
-    const across = side * (18 + length / 2)
-    const narrow = radius - cut + 2, middle = radius - cut / 2 + .6
-    for (const [rise, span] of [[radius, narrow], [middle, middle], [narrow, radius]]) {
-      colliders.push({ center: [across, height, depth], size: [length + 1, 2 * rise, 2 * span] })
-    }
-    hull.frame.makeRotationY(side * Math.PI / 2).setPosition(across, height, depth)
+    const narrow = radius - cut + 1.25
+    bounds(radius + .25, narrow)
+    bounds(narrow, radius + .5)
+    if (cut === 8) bounds(radius - 3.4, radius - 3.4)
     const shell = (color: number, end: number, width: number, extent: number) => {
       const flat = extent - cut
       hull.face(color, [
@@ -53,19 +46,19 @@ export function fuelDepot(): Freighter {
     shell(paint, end, length, radius)
     for (const strap of [-1, 1]) {
       shell(coal, strap * (end - 5) + 1.6, 3.2, radius + .35)
-      shell(iron, strap * (end - 5) + .9, 1.8, radius + .6)
+      shell(iron, strap * (end - 5) + .82, 1.64, radius + .5)
       hull.cylinder(iron, [0, 0, strap * (end + .2)], radius * .87, .6, false, 16)
       hull.cylinder(paint, [0, 0, strap * (end + .55)], radius * .77, .45, false, 16)
     }
-    shell(large ? oxide : yellow, 3, 6, radius + .18)
+    shell(paint === oxide ? bone : oxide, 3, 6, radius + .18)
     hull.cylinder(coal, [0, 0, end + .85], radius * .41, .65, false, 12)
-    hull.cylinder(oxide, [0, 0, end + 1.25], radius * .31, .5)
-    hull.cylinder(yellow, [0, 0, end + 1.6], radius * .15, .45)
+    hull.cylinder(oxide, [0, 0, end + 1.2], radius * .31, .4)
+    hull.cylinder(yellow, [0, 0, end + 1.6], radius * .15, .8)
     for (let bolt = 0; bolt < 12; bolt++) {
       const angle = bolt * Math.PI / 6, ring = radius * .82
       hull.box(coal, [ring * Math.cos(angle), ring * Math.sin(angle), end + .62], [.85, .85, .5])
     }
-    if (large) {
+    if (mark) {
       hull.box(coal, [0, 15, end + .9], [13, 4, .55])
       for (let tick = 0; tick < mark; tick++) hull.box(cream, [-4.5 + tick * 3, 15, end + 1.3], [1.8, 2.8, .4])
       hull.box(iron, [-14, -6, end + .88], [5, 8, .45])
@@ -73,57 +66,75 @@ export function fuelDepot(): Freighter {
     hull.frame.identity()
   }
 
-  for (const [index, depth] of [-162, -54, 54, 162].entries()) {
-    const side = index === 0 || index === 2 ? 1 : -1
-    solid(iron, [0, -23, depth], [122, 7, 44])
-    drum(side, depth, true, [bone, teal, 0xbca27e, bone][index], index + 1)
-    for (const offset of [-14, 14]) drum(-side, depth + offset, false, offset < 0 ? teal : bone, 0)
-    for (const edge of [-1, 1]) {
-      hull.box(coal, [0, -23, depth + edge * 21], [123, 8, 3])
-      for (let stripe = -57; stripe <= 57; stripe += 6) {
-        hull.box(yellow, [stripe, -23, depth + edge * 22.6], [3, 6, .5], false, [0, 0, -.4])
+  solid(coal, [0, -1, 0], [20, 204, 20])
+  for (let face = 0; face < 4; face++) {
+    hull.frame.makeRotationY(face * Math.PI / 2)
+    for (const depth of [-6, 0, 6]) {
+      hull.box(depth === 0 ? oxide : iron, [10.4, -1, depth], [1.6, 201, 3.7])
+      for (let height = -83; height <= 87; height += 9) {
+        hull.box(depth === 0 ? yellow : coal, [11, height, depth], [1.4, 1.2, 4.6])
       }
-      hull.box(oxide, [edge * 61, -23, depth], [2, 7, 39])
-      beacon([edge * 61, -19, depth])
     }
-    const pump = -side * 45
-    solid(oxide, [pump, 8, depth], [18, 9, 36])
-    hull.box(iron, [pump, 12.6, depth], [20, 1.2, 38])
-    for (const offset of [-12, 0, 12]) {
-      hull.box(coal, [pump - side * 9, 8, depth + offset], [1, 7, 8])
-      for (const slat of [-2, 0, 2]) hull.box(iron, [pump - side * 9.6, 8 + slat, depth + offset], [.7, 1, 7])
-    }
-    hull.cylinder(yellow, [pump + side * 9, 8, depth], 1.6, 35)
-    for (const offset of [-10, 10]) hull.cylinder(coal, [pump + side * 9, 8, depth + offset], 2, 2)
-    if (index === 1) {
-      solid(bone, [44, 22, depth], [27, 18, 32])
-      solid(coal, [44, 36, depth], [38, 10, 42])
-      hull.box(teal, [44, 41, depth], [40, 2, 44])
-      for (let pane = -18; pane <= 18; pane += 4) hull.box(cream, [63, 36, depth + pane], [1, 3, 3], true)
-      for (const edge of [-1, 1]) {
-        hull.box(cream, [44, 36, depth + edge * 21], [31, 3, 1], true)
-        beacon([61, 42, depth + edge * 18])
+  }
+  hull.frame.identity()
+  solid(iron, [0, -93.5, 0], [47, 40, 47])
+  drum([46.75, -93.5, 0], 1, 21, 46.5, bone, 3)
+  drum([-46.75, -93.5, 0], -1, 21, 46.5, teal, 4)
+  drum([0, -93.5, 46.75], 0, 21, 46.5, 0xbca27e, 1)
+  drum([0, -93.5, -46.75], 2, 21, 46.5, bone, 2)
+
+  const deck = (height: number, radius: number) => {
+    solid(iron, [0, height, 0], [radius * 2, 3, radius * 2])
+    for (let face = 0; face < 4; face++) {
+      hull.frame.makeRotationY(face * Math.PI / 2)
+      hull.box(coal, [radius, height, 0], [1.2, 3.6, radius * 2 - 1])
+      hull.box(oxide, [radius + .6, height, 0], [.5, 1, radius * 2 - 2])
+      for (let depth = 4 - radius; depth < radius; depth += 6) {
+        hull.box(yellow, [radius + .9, height, depth], [.4, 2.8, 2], false, [.4, 0, 0])
+        hull.box(coal, [radius - 1.5, height + 1.55, depth], [2.4, .2, 4])
       }
-    } else {
-      const top = index === 3 ? 50 : 41
-      solid(coal, [pump, (13 + top) / 2, depth], [6, top - 13, 6])
-      for (let level = 16; level < top - 3; level += 8) hull.box(oxide, [pump, level, depth], [7, 4, 7])
-      hull.box(yellow, [pump, top - 2, depth], [8, 3, 8])
-      hull.box(cream, [pump, top, depth], [5, 2, 5], true)
-      vents.push([pump, top + 1, depth])
+    }
+    hull.frame.identity()
+    for (const across of [-radius, radius]) for (const depth of [-radius, radius]) beacon([across, height + 1, depth])
+  }
+  deck(-38, 48)
+  for (const across of [-31, 0, 31]) {
+    for (const depth of [-31, 0, 31]) {
+      if (!across && !depth) continue
+      const paint = !depth ? teal : !across ? oxide : across === depth ? bone : 0xbca27e
+      drum([across, -21.5, depth], 'up', 14, 29, paint)
     }
   }
 
-  solid(iron, [0, -19, 199], [12, 15, 12])
-  solid(oxide, [28, -12, 199], [64, 7, 8])
-  hull.box(coal, [28, -8, 199], [64, 1.5, 10])
-  for (const across of [33, 57]) {
-    solid(yellow, [across, 0, 199], [6, 22, 6])
-    solid(iron, [across, 11, 199], [9, 9, 16])
-    hull.cylinder(coal, [across, 11, 207], 5, 2, false, 12)
-    hull.cylinder(amber, [across, 11, 208], 3.6, .5, true, 12)
-    hull.cylinder(iron, [across, 11, 208.5], 2.8, .7)
-    beacon([across, 16, 199])
+  solid(oxide, [0, 37, 0], [26, 21, 27])
+  drum([0, 37, -30], 2, 11, 33, teal)
+  for (const side of [-1, 1]) {
+    drum([side * 29, 37, -1], side, 11, 32, side > 0 ? bone : teal)
+    solid(iron, [side * 6, 36, 38], [5, 6, 50])
+    hull.box(yellow, [side * 8.5, 37, 38], [1, 1.6, 48])
+    for (let depth = 16; depth < 62; depth += 6) hull.box(coal, [side * 6, 36, depth], [6, 7, 1.5])
+  }
+  solid(coal, [0, 36, 66], [24, 15, 10])
+  hull.cylinder(iron, [0, 36, 71], 7, 1, false, 12)
+  hull.cylinder(amber, [0, 36, 71.5], 5.8, .5, true, 12)
+  hull.cylinder(coal, [0, 36, 71.75], 4.8, .5, false, 12)
+  for (const side of [-1, 1]) beacon([side * 11, 43, 69])
+
+  deck(82, 32)
+  for (const across of [-20, 20]) for (const depth of [-20, 20]) {
+    drum([across, depth > 0 ? 94 : 96, depth], 'up', 10, depth > 0 ? 20 : 24, depth > 0 ? teal : bone)
+  }
+  solid(oxide, [21, 89, 0], [21, 11, 17])
+  for (let height = 86; height <= 92; height += 2) hull.box(coal, [31.6, height, 0], [.8, 1, 14])
+  solid(coal, [23, 99, 0], [25, 9, 19])
+  hull.box(bone, [23, 103.6, 0], [26, 1.2, 20])
+  for (let depth = -8; depth <= 8; depth += 4) hull.box(cream, [35.6, 100, depth], [.8, 3, 3], true)
+  for (const depth of [-6, 0, 6]) {
+    const top = depth === 0 ? 115 : 110
+    solid(iron, [0, (top + 100) / 2, depth], [5, top - 100, 5])
+    hull.box(coal, [0, top - 2, depth], [6, 3, 5.6])
+    hull.box(amber, [0, top - .5, depth], [5.5, .8, 5.4], true)
+    vents.push([0, top - 4, depth])
   }
 
   const model = hull.build(plateMetal())
@@ -137,7 +148,7 @@ export function fuelDepot(): Freighter {
     coords[index * 2 + 1] = (horizontal ? positions.getZ(index) : positions.getY(index)) / 32
   }
   skin.geometry.setAttribute('uv', new THREE.BufferAttribute(coords, 2))
-  for (const center of lights) glow(model, amber, 9, center)
-  for (const center of vents) glow(model, amber, 11, center)
+  for (const center of lights) glow(model, amber, 5, center)
+  for (const center of vents) glow(model, amber, 6, center)
   return { model, colliders }
 }
