@@ -581,10 +581,9 @@ export class Raider {
         rear = -.22 * charging
         break
       case 'jumper': {
-        // Dead still on its perch; sinks low on bent legs as it gathers to jump, then springs with its legs
+        // Legs float loose on its perch; it sinks low on bent legs as it gathers to jump, then springs with its legs
         // flung back and reaches them forward again to land.
         const leap = this.leap
-        walk = .15
         if (leap?.stage === 'crouching') {
           const gather = MathUtils.clamp(1 - (leap.until - time) / leaper.jumper.crouch, 0, 1)
           clutch = .7 * gather
