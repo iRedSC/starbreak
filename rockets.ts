@@ -8,16 +8,19 @@ import type { Wreckage } from './wreckage'
 const { Vector3 } = THREE
 
 const life = 8
-const launchSpeed = 85
+const launchSpeed = 125
 /** Faster than your cruise (110 m/s), slower than a boost (165): you cannot coast away from one, but you can outrun it. */
 const topSpeed = 150
 const spoolUp = 1.3
+/** A pod flies straight out along its launch heading for the first of these seconds, then its steering comes in by the second: that is what sends it out wide and looping back. */
+const steerFrom = .5
+const steerFull = 1.3
 /** Radians per second it can turn. At top speed its turning circle has a radius of about 80: turn tighter than that and it overshoots. */
 const turnRate = 1.9
-const size = 2.2
-const hitRadius = 4.2
+const size = 4.4
+const hitRadius = 7.5
 /** How close a shot has to pass to burst one. Generous, because shooting them down is meant to be the answer. */
-const burstRadius = 5
+const burstRadius = 9
 
 type Pod = { mesh: THREE.Object3D, heading: THREE.Vector3, age: number }
 
@@ -57,7 +60,8 @@ export class Rockets {
       const range = toPilot.length()
       // Turn toward you, but only so fast.
       const off = heading.angleTo(toPilot.normalize())
-      if (off > 1e-4) heading.lerp(toPilot, Math.min(1, turnRate * delta / off)).normalize()
+      const steering = turnRate * THREE.MathUtils.smoothstep(pod.age, steerFrom, steerFull)
+      if (off > 1e-4 && steering > 0) heading.lerp(toPilot, Math.min(1, steering * delta / off)).normalize()
       const speed = launchSpeed + (topSpeed - launchSpeed) * Math.min(1, pod.age / spoolUp)
       const step = speed * delta
       const blocked = obstacles.distance(mesh.position, heading, step) < step

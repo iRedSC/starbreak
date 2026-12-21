@@ -14,9 +14,15 @@ const { Vector3 } = THREE
 type Phase = 0 | 1 | 2
 const phaseAt = (vigor: number): Phase => vigor > .66 ? 0 : vigor > .33 ? 1 : 2
 
-/** How many beats between seeker volleys, and how many pods in each, by phase. */
-const podEvery = [16, 12, 8] as const
-const podCount = [2, 4, 6] as const
+/** How many beats between seeker volleys, by phase. */
+const podEvery = [16, 16, 12] as const
+/** Pods in a volley: this many at full health, growing steadily to this many as she nears death. One leaves every half beat, so bigger volleys also last longer. */
+const podsAtFull = 5
+const podsAtLast = 14
+/** How many beats her eyes burn before a volley's first pod leaves. */
+const podTell = 3
+/** Each pod leaves this much further around her than the last, so a volley fans out on all sides. */
+const fanStep = Math.PI * (3 - Math.sqrt(5))
 /** How many drones fire in a sweep, by phase. Odd, so the middle shot is the one aimed at you. A sweep starts every `sweepEvery` beats. */
 const sweepSize = [9, 13, 17] as const
 /** How fast the drones' shots fly, to judge where you will be when a sweep lands. */
@@ -28,7 +34,8 @@ const sweepSpan = 150
 const warning = .45
 
 type Shot = { at: number, drone: Raider, aim: THREE.Vector3 }
-type Launch = { at: number, eye: 0 | 1 }
+/** `bearing` is which way around her the pod leaves, as an angle. */
+type Launch = { at: number, eye: 0 | 1, bearing: number }
 
 /**
  * Conducts the boss fight: flies the queen, fires seeker pods from her eyes, and has her drones shoot in
@@ -39,6 +46,9 @@ export class Boss {
   private launches: Launch[] = []
   private lastBeat = -1
   private sweeps = 0
+  private volleys = 0
+  private across = new Vector3()
+  private over = new Vector3()
   private phase: Phase = 0
   private eyes: [THREE.Sprite, THREE.Sprite]
   private station = new Vector3()
@@ -82,10 +92,13 @@ export class Boss {
       this.lastBeat = whole
       if (whole % sweepEvery === 0) this.sweep(time, enemies, pilot)
       if (whole % podEvery[phase] === podEvery[phase] / 2) {
-        // Pods leave on the half-beat, alternating eyes.
-        for (let pod = 0; pod < podCount[phase]; pod++) {
-          this.launches.push({ at: time + warning + pod * this.beatLength / 2, eye: pod % 2 ? 1 : 0 })
+        // The warning: her eyes flare and she growls for three beats. Then pods leave on the half-beat, alternating eyes.
+        sound.play('coil')
+        const count = Math.round(podsAtFull + (podsAtLast - podsAtFull) * (1 - queen.vigor))
+        for (let pod = 0; pod < count; pod++) {
+          this.launches.push({ at: time + (podTell + pod / 2) * this.beatLength, eye: pod % 2 ? 1 : 0, bearing: this.volleys * 1.1 + pod * fanStep })
         }
+        this.volleys++
       }
     }
     for (const enemy of enemies) if (enemy.species === 'midge') enemy.focus = 0
@@ -105,20 +118,25 @@ export class Boss {
     const charge = [0, 0]
     this.launches = this.launches.filter(launch => {
       if (time < launch.at) {
-        charge[launch.eye] = Math.max(charge[launch.eye], 1 - (launch.at - time) / (warning + 2 * this.beatLength))
+        charge[launch.eye] = Math.max(charge[launch.eye], 1 - (launch.at - time) / (podTell * this.beatLength))
         return true
       }
       const from = this.eyeAt(launch.eye, this.eye)
-      // It leaves along her gaze, angled out to its own side, then turns in on you.
-      const heading = this.side.subVectors(pilot.position, queen.position).normalize()
-        .add(this.station.subVectors(from, queen.position).normalize().multiplyScalar(.8))
+      // It shoots straight out sideways from her, each pod a different way around, and only then curves back in on you.
+      const toPilot = this.side.subVectors(pilot.position, queen.position).normalize()
+      const across = this.across.crossVectors(toPilot, THREE.Object3D.DEFAULT_UP)
+      if (across.lengthSq() < .01) across.set(1, 0, 0)
+      across.normalize()
+      const over = this.over.crossVectors(across, toPilot)
+      const heading = across.multiplyScalar(Math.cos(launch.bearing)).addScaledVector(over, Math.sin(launch.bearing)).addScaledVector(toPilot, .12)
       rockets.launch(from, heading)
       return false
     })
     this.eyes.forEach((sprite, index) => {
       sprite.position.copy(this.eyeAt(index ? 1 : 0, this.eye))
-      sprite.material.opacity = charge[index]
-      sprite.scale.setScalar(20 + 55 * charge[index])
+      // The eye swells and flickers harder as the volley nears, and stays lit while it pours out.
+      sprite.material.opacity = Math.min(1, charge[index] * 1.4)
+      sprite.scale.setScalar((34 + 130 * charge[index]) * (1 + .18 * charge[index] * Math.sin(time * 34 + index)))
     })
   }
 
