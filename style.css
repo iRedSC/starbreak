@@ -31,20 +31,17 @@ h1 { transform: skew(-10deg); font-size: clamp(17px, 1.75vw, 30px); margin-block
 #points { display: block; margin-top: 2px; font-size: clamp(21px,2.1vw,36px); letter-spacing: .085em; }
 #chain { color: var(--amber); letter-spacing: .13em; font-size: 17px; }
 nav { display: flex; gap: 9px; pointer-events: auto; }
-/* In flight the screen is kept clear: the sector and level name show only on the start screen and the
-   arrival card, and the buttons only where there is no keyboard for them (P pauses, M mutes, and the
-   level picker is in the pause dialog). */
+/* The screen is kept clear: the sector and level name show only on the start screen and the arrival card,
+   and levels, sound and controls all live in the pause dialog (P or Esc). The one header button left is
+   pause, and only on touch screens, which have no key for it. */
 body:not([data-mode="ready"]) .location > .tag, body:not([data-mode="ready"]) h1 { display: none; }
-@media (pointer: fine) {
-  body:is([data-mode="flying"], [data-mode="cleared"], [data-mode="jumping"]) nav { display: none; }
-}
+nav { display: none; }
+@media (pointer: coarse) { nav { display: flex; } }
 button { color: inherit; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 17px; height: 40px; font: 700 13px 'Chakra Petch', sans-serif; letter-spacing: .09em; text-transform: uppercase; background: #091328a3; border: 1px solid #a7dbff57; border-radius: 4px; cursor: pointer; transition: background .15s, border-color .15s; }
 button:hover, button:focus-visible { border-color: var(--ice); background: #16455fbf; outline: none; }
 button:active { transform: scale(.95); }
-/* Level picker, for testing: one button per level, the current one lit. It sits in the header,
-   and again inside the pause dialog, which covers the header. */
+/* Level picker, for testing, in the pause dialog: one button per level, the current one lit. */
 .levels { display: flex; gap: 4px; }
-#levels { margin-right: 8px; }
 .levels button { padding: 0; width: 40px; font-family: 'Orbitron', sans-serif; }
 .levels button[aria-current="true"] { background: var(--ice); color: #051125; border-color: var(--ice); }
 .jump { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; padding-top: 14px; border-top: 1px solid #a5d5f022; letter-spacing: .16em; color: var(--ice); }

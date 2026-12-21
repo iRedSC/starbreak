@@ -100,8 +100,8 @@ function enter(index: number, score: number, life?: LifeState) {
   resize()
 }
 
-// The picker appears twice: in the header for the start screen, and in the pause dialog, which covers the header.
-const levelButtons = ['levels', 'levels-menu'].flatMap(place => levels.map((level, index) => {
+// The picker lives in the pause dialog.
+const levelButtons = ['levels-menu'].flatMap(place => levels.map((level, index) => {
   const button = element(place).appendChild(document.createElement('button'))
   button.textContent = String(index + 1)
   button.title = `${level.name} (${index + 1})`
@@ -208,7 +208,6 @@ function toggleMute() {
 }
 
 element('audio').onclick = toggleMute
-element('controls').onclick = () => change('controls')
 element('pause').onclick = () => change('paused')
 element('resume').onclick = engage
 element('restart').onclick = restart
