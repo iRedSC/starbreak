@@ -44,6 +44,8 @@ button:active { transform: scale(.95); }
 .levels { display: flex; gap: 4px; }
 .levels button { padding: 0; width: 40px; font-family: 'Orbitron', sans-serif; }
 .levels button[aria-current="true"] { background: var(--ice); color: #051125; border-color: var(--ice); }
+/* A level you have not reached yet. */
+.levels button:disabled { opacity: .28; cursor: default; pointer-events: none; }
 .jump { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; padding-top: 14px; border-top: 1px solid #a5d5f022; letter-spacing: .16em; color: var(--ice); }
 button svg, .reading svg { width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.7; fill: none; }
 #audio, #pause { width: 40px; padding: 0; }

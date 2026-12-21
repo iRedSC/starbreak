@@ -7,6 +7,7 @@ import { levels } from './levels'
 import type { LifeState } from './lives'
 import { buildLevel, hauler } from './orbit'
 import type { Level } from './levels'
+import { unlock, unlocked } from './progress'
 import { bankStart, bonuses, tallyAt, type Row } from './tally'
 import { Sound } from './sound'
 import { Screen } from './screen'
@@ -16,9 +17,9 @@ const screen = new Screen(canvas)
 const scene = new Scene()
 const sound = new Sound()
 const input = new Input()
-/** Adding ?level=2 to the address starts on that level, for trying a later level without replaying the earlier ones. */
+/** Adding ?level=2 to the address starts on that level, if you have unlocked it. */
 const requested = Number(new URLSearchParams(location.search).get('level')) - 1
-let stage = Number.isInteger(requested) && requested >= 0 && requested < levels.length ? requested : 0
+let stage = Number.isInteger(requested) && requested >= 0 && requested < unlocked(levels.length) ? requested : 0
 let world = buildLevel(scene, levels[stage])
 /** A ship for `level`, starting where that level says, with lives and upgrades carried over when given. */
 function launch(level: Level, obstacles: typeof world.obstacles, life?: LifeState) {
@@ -110,15 +111,20 @@ const levelButtons = ['levels-menu'].flatMap(place => levels.map((level, index) 
   return { button, index }
 }))
 
-/** Lights the current level's buttons and keeps the address pointing at it, so a reload stays on the level under test. */
+/** Lights the current level's button, locks the ones not reached yet, and keeps the address pointing at the current level so a reload stays on it. */
 function markLevel() {
-  for (const { button, index } of levelButtons) button.setAttribute('aria-current', String(index === stage))
+  const open = unlocked(levels.length)
+  for (const { button, index } of levelButtons) {
+    button.setAttribute('aria-current', String(index === stage))
+    button.disabled = index >= open
+  }
   history.replaceState(null, '', stage ? `?level=${stage + 1}` : location.pathname)
 }
 markLevel()
 
-/** Testing shortcut: start any level fresh, from any screen. */
+/** Start any level you have reached, fresh, from any screen. A locked level does nothing. */
 function pick(index: number) {
+  if (index >= unlocked(levels.length)) return
   enter(index, 0)
   engage()
 }
@@ -186,6 +192,8 @@ function startJump() {
 }
 
 function arrive() {
+  // Reaching a level opens it in the picker for good.
+  unlock(stage + 2)
   enter(stage + 1, battle.score, pilot.lifeState)
   pilot.arrive()
   const card = element('card')
