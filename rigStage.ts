@@ -7,7 +7,7 @@ const turn = Math.PI * 2
 export const rigStage: Level = {
   sector: 'SECTOR 06',
   name: 'Mining rig',
-  music: '/dust-and-determination.mp3',
+  music: '/frantic-string-interplay.mp3',
   landmark: miningRig,
   // From the hopper and the spare drill head out back to the ore chunks and the derrick's crown orb.
   envelope: { x: 570, bottom: -260, top: 385, z: 560 },

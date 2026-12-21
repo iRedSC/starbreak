@@ -8,7 +8,7 @@ const nucleus = [385, 0, 0] as const
 export const fleetStage: Level = {
   sector: 'SECTOR 07',
   name: 'Research fleet',
-  music: '/string-duel-in-orbit.mp3',
+  music: '/frantic-string-interplay.mp3',
   landmark: researchFleet,
   // From the tank ship's far side to the cage's pylons, the listening mast's foot to the cage's top, and the cage to the sample raft.
   envelope: { x: 490, bottom: -360, top: 210, z: 570 },

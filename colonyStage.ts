@@ -8,7 +8,7 @@ const hub = { x: 390, y: 0, z: 0 }
 export const colonyStage: Level = {
   sector: 'SECTOR 09',
   name: 'Lost colony',
-  music: '/string-duel-in-orbit.mp3',
+  music: '/skittering-strings.mp3',
   landmark: asteroidColony,
   // From the tank farm out west to the docking ring east, the drifting hab and keel below to the solar field above.
   envelope: { x: 575, bottom: -335, top: 300, z: 615 },

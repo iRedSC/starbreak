@@ -5,7 +5,7 @@ import { wreckedCruiser } from './cruiser'
 export const cruiserStage: Level = {
   sector: 'SECTOR 08',
   name: 'Wrecked cruiser',
-  music: '/dust-and-determination.mp3',
+  music: '/skittering-strings.mp3',
   landmark: wreckedCruiser,
   // From the bent turret out to the drifting nacelle, and from the lifeboats up to the bow's raised tip.
   envelope: { x: 430, bottom: -320, top: 220, z: 715 },
