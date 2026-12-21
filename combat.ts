@@ -46,10 +46,10 @@ type Blow = 'shot' | 'drill' | 'slam'
 /** The most bugs alive at once when a level does not say. */
 const usualCrowd = 16
 
-/** Bugs this close to a slammed orb take a hit: the damage stays local, so you still have to fly to the fight. */
-const slamReach = 110
-/** Every bolt and rocket this close to a slammed orb is erased: most of the fight around it. The shock ring grows to exactly this. */
-const slamClear = 420
+/** Bugs this close to a slammed orb take a hit: the damage stays local, so you still have to fly to the fight. The shock ring grows to exactly this. */
+const slamReach = 220
+/** Seconds every bug is stunned by a slam, wherever it is. */
+const slamStun = 2
 /**
  * Share of a repair drop each kill earns, by lives left. Full health earns nothing;
  * the last life earns one drop per five kills. Shares add up, so drops never depend on luck.
@@ -507,8 +507,8 @@ export class Combat {
 
   private slam(center: THREE.Vector3) {
     this.pauseFrame = Math.max(this.pauseFrame, .14)
-    // The ring sweeps out to exactly the clearing radius, so what you see go is what was erased.
-    this.effects.burst(center, this.pilot.camera.quaternion, slamClear)
+    // The ring sweeps out to exactly the damage radius, so what you see it pass through is what was hit.
+    this.effects.burst(center, this.pilot.camera.quaternion, slamReach)
     // Bugs first, so their sparks are never crowded out by a big barrage popping at once.
     for (const enemy of [...this.enemies]) {
       if (enemy.position.distanceTo(center) > slamReach) continue
@@ -525,11 +525,19 @@ export class Combat {
       for (let step = 1; step <= 5; step++) this.effects.spray(this.contact.lerpVectors(center, part.position, step / 6), 3, .55)
       this.strike(part, part.position.clone(), slamOnPart.damage, 'slam')
     }
-    for (const bolt of this.barrage.clear(center, slamClear)) this.effects.spray(bolt, 4, .7)
-    this.rockets.clear(center, slamClear)
+    // Every enemy bolt, rocket and web anywhere is erased, and every bug left is stunned, its attack dropped.
+    for (const bolt of this.barrage.clear(center, Infinity)) this.effects.spray(bolt, 4, .7)
+    this.rockets.clear(center, Infinity)
     // Silk in the air comes apart too, in a pale puff.
-    for (const web of this.snares.clear(center, slamClear)) this.effects.spray(web, 10, .5)
-    this.boss?.shock({ center, hurt: slamReach, clear: slamClear })
+    for (const web of this.snares.clear(center, Infinity)) this.effects.spray(web, 10, .5)
+    this.boss?.shock({ center, hurt: slamReach, clear: Infinity })
+    for (const enemy of this.enemies) {
+      enemy.stun(this.elapsed, slamStun)
+      if (!enemy.stunned) continue
+      this.tractor.release(enemy)
+      this.snares.release(enemy)
+      this.lunges.release(enemy)
+    }
   }
 
   /**
@@ -638,7 +646,8 @@ export class Combat {
     this.course.focus.lerp(this.pilot.position, 1 - Math.exp(-delta * 1.3))
     if (this.boss?.hunting) this.flock.hasten(this.elapsed)
     this.flock.update(this.elapsed, this.pilot, this.obstacles, Math.max(this.reinforcements.pressure, this.boss?.dives ?? 0))
-    this.boss?.update(this.elapsed, this.beat, this.enemies, this.pilot)
+    // Stunned bugs are left out of every attack.
+    this.boss?.update(this.elapsed, this.beat, this.enemies.filter(enemy => !enemy.stunned), this.pilot)
     const { reign } = this
     if (reign.stage === 'fallen' && reign.remains && !reign.remains.aftermath(this.elapsed, this.pilot)) this.reign = { stage: 'fallen', remains: null }
     this.rockets.update(delta, this.pilot, this.obstacles)
@@ -648,9 +657,10 @@ export class Combat {
       if (next.health) this.destroy(next, 'laser', true)
     }
     this.barrage.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, this.reinforcements.pressure)
-    this.tractor.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound)
-    this.snares.update(this.elapsed, delta, this.enemies, this.pilot, this.obstacles, this.sound, enemy => this.tractor.busy(enemy))
-    this.lunges.update(this.elapsed, this.enemies, this.pilot, this.obstacles, this.sound)
+    const free = this.enemies.filter(enemy => !enemy.stunned)
+    this.tractor.update(this.elapsed, delta, free, this.pilot, this.obstacles, this.sound)
+    this.snares.update(this.elapsed, delta, free, this.pilot, this.obstacles, this.sound, enemy => this.tractor.busy(enemy))
+    this.lunges.update(this.elapsed, free, this.pilot, this.obstacles, this.sound)
     this.captives.update(this.elapsed)
     this.drillTarget = this.checkDrill()
     this.shotDelay -= delta

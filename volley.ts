@@ -303,8 +303,8 @@ export class Barrage {
     this.release(time, obstacles)
     const offset = new Vector3()
     const eligible = (enemy: Raider) => {
-      // Captors use beams, and a boss conducts her own fire and her drones'.
-      if (!firesBolts(enemy.species)) return false
+      // Captors use beams, and a boss conducts her own fire and her drones'. A stunned bug fires nothing.
+      if (!firesBolts(enemy.species) || enemy.stunned) return false
       offset.subVectors(enemy.position, pilot.position)
       if (frontIncoming && offset.dot(pilot.forward) <= 0) return false
       const distance = offset.length()

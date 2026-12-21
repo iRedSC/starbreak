@@ -804,8 +804,8 @@ export class Matriarch implements Conductor {
       rake.threads.forEach((thread, index) => {
         if (thread.stage !== 'waiting') return
         const { drone } = thread
-        // A dead spiderling's stretch never comes.
-        if (!drone.health) {
+        // A dead or stunned spiderling's stretch never comes.
+        if (!drone.health || drone.stunned) {
           rake.threads[index] = { stage: 'gone' }
           torn = true
           return

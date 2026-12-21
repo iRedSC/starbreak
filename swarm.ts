@@ -330,6 +330,10 @@ export class Raider {
   private readonly offset = new Vector3()
   private readonly velocityTarget = new Vector3()
   private readonly charge
+  /** Crackles while it is stunned. */
+  private readonly daze
+  /** Seconds left knocked senseless by an orb slam: it drifts and tumbles, and can start no attack. */
+  private stunLeft = 0
   private readonly scale
   private integrity: number
   /** A point it must hold, set from outside (the boss is flown by its own controller). While set, it overrides all steering. */
@@ -381,6 +385,7 @@ export class Raider {
       if (knee) this.knees.set(limb, knee)
     }
     this.charge = glow(this.body, 0xff7624, standing[species] === 'boss' ? 2.5 : 12, [0, -.63, 3.94], 0)
+    this.daze = glow(this.body, 0x9fe6ff, 11, [0, 0, 0], 0)
     this.leap = leaps(species) ? { stage: 'perched', until: leaper[species].firstPerch } : null
     this.scale = size[species] * (run ? 1.08 : 1)
     this.radius = this.scale * girth[species]
@@ -558,6 +563,13 @@ export class Raider {
       trail.scale.set(strength, strength, strength * remaining / transitTime).divideScalar(this.body.scale.x)
     }
     this.charge.material.opacity = Math.max(this.flash, charging, this.diving ? .7 : 0)
+    if (this.stunned) {
+      // Tumbles loosely, crackling, steadying as it comes round.
+      const fading = Math.min(1, this.stunLeft * 1.5)
+      this.body.rotateZ(Math.sin(time * 6.5 + this.index) * .55 * fading)
+      this.body.rotateX(Math.sin(time * 4.1 + this.index * 2) * .3 * fading)
+      this.daze.material.opacity = (Math.sin(time * 53 + this.index * 7) > -.2 ? .75 : .2) * fading
+    } else this.daze.material.opacity = 0
   }
 
   /**
@@ -691,9 +703,25 @@ export class Raider {
     return offset.addScaledVector(relative, -time).length() < this.drillRadius
   }
 
+  get stunned() { return this.stunLeft > 0 }
+
+  /**
+   * Knocks it senseless for `seconds`: whatever attack it was making is dropped, and it drifts without steering.
+   * Bosses shrug it off, and a bug still warping in is not there to be hit.
+   */
+  stun(time: number, seconds: number) {
+    if (this.tough || this.transit) return
+    this.stunLeft = Math.max(this.stunLeft, seconds)
+    this.run?.abort()
+    this.heading = this.dash = null
+    this.focus = 0
+    if (this.leap) this.leap = { stage: 'perched', until: time + seconds }
+  }
+
   advance(time: number, delta: number, pilot: Flight, obstacles: Obstacles) {
     const { position, velocity, offset } = this
     this.flash = Math.max(0, this.flash - delta * 8)
+    this.stunLeft = Math.max(0, this.stunLeft - delta)
     if (this.transit) {
       const remaining = Math.max(0, this.transit.landing - time) / transitTime
       position.copy(this.start).addScaledVector(this.transit.offset, remaining ** 2)
@@ -704,6 +732,12 @@ export class Raider {
     }
     if (this.pinned) {
       velocity.setScalar(0)
+      return
+    }
+    if (this.stunned) {
+      velocity.multiplyScalar(Math.exp(-delta * 2))
+      position.addScaledVector(velocity, delta)
+      obstacles.repel(position, velocity, this.radius * .72)
       return
     }
     // `goal` is where this bug is trying to get to; null means it is committed to a straight line.

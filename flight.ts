@@ -379,9 +379,10 @@ export class Flight {
     this.punch = Math.max(this.punch, strength)
   }
 
-  /** A drill that destroys something pays for itself: one boost cell back at once. */
+  /** A drill that destroys something pays for itself: one boost cell back at once, and the drill starts over at full length. */
   refund() {
     this.cells = ([1, 2, 3, 3] as const)[this.cells]
+    if (this.drilling) this.spin = Math.max(this.spin, drillDuration)
   }
 
   private spendBoost() {

@@ -226,7 +226,8 @@ export class Boss implements Conductor {
         if (shot.at - time < warning) shot.drone.focus = 1 - (shot.at - time) / warning
         return true
       }
-      if (!shot.drone.arriving) {
+      // A stunned drone misses its turn.
+      if (!shot.drone.arriving && !shot.drone.stunned) {
         barrage.shoot(shot.drone, shot.aim, obstacles)
         sound.play('volley')
       }
