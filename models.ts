@@ -302,8 +302,8 @@ function abdomen(insect: THREE.Group, waist: Point, draw: (part: Hull) => void) 
   insect.add(tail)
 }
 
-function paired(body: THREE.Group, part: Hull, name: Limb, [offset, height, depth]: Point) {
-  const template = part.build()
+function paired(body: THREE.Group, part: Hull | THREE.Object3D, name: Limb, [offset, height, depth]: Point) {
+  const template = part instanceof Hull ? part.build() : part
   for (const side of [-1, 1]) {
     const limb = name === 'leg' ? new CurlJoint().add(template.clone()) : template.clone()
     limb.position.set(side * offset, height, depth)
@@ -311,6 +311,24 @@ function paired(body: THREE.Group, part: Hull, name: Limb, [offset, height, dept
     limb.name = name
     body.add(limb)
   }
+}
+
+/**
+ * A leg in two pieces hinged at the knee, so the shin can trail the thigh as the leg drifts.
+ * Both halves are drawn in the same space as `hip`; `at` is where the hip sits on the body, when that differs.
+ */
+function jointed(body: THREE.Group, name: 'leg' | 'fin', hip: Point, knee: Point, thigh: (part: Hull) => void, shin: (part: Hull) => void, at = hip) {
+  const upper = hinged(hip)
+  thigh(upper)
+  const lower = hinged(knee)
+  shin(lower)
+  const limb = upper.build()
+  const joint = new THREE.Group()
+  joint.name = 'knee'
+  joint.position.set(knee[0] - hip[0], knee[1] - hip[1], knee[2] - hip[2])
+  joint.add(lower.build())
+  limb.add(joint)
+  paired(body, limb, name, at)
 }
 
 function waspWing(wing: Hull) {
@@ -351,11 +369,10 @@ function moth() {
   paired(insect, feeler, 'feeler', base)
   for (const depth of [.64, .11, -.42]) {
     const hip: Point = [.38, -.38, depth]
-    const leg = hinged(hip)
     const knee: Point = [.96, -.82, depth + .12]
-    spine(leg, ink, hip, knee, .1, .065)
-    spine(leg, bone, knee, [.67, -1.53, depth + .45], .07, .006)
-    paired(insect, leg, 'leg', hip)
+    jointed(insect, 'leg', hip, knee,
+      thigh => spine(thigh, ink, hip, knee, .1, .065),
+      shin => spine(shin, bone, knee, [.67, -1.53, depth + .45], .07, .006))
   }
   const wing = new Hull()
   wing.frame.makeScale(1.24, 1, 1)
@@ -398,18 +415,13 @@ function beetle() {
   spine(feeler, ink, base, [.73, 1.94, 2.58], .13, .07)
   spine(feeler, 0x176b68, [.73, 1.94, 2.58], [1.16, 2.41, 2.41], .07, .12)
   paired(insect, feeler, 'feeler', base)
-  const frontHip: Point = [1.05, -.71, 1.13]
-  const rearHip: Point = [1.05, -.71, -.37]
-  const fore = hinged(frontHip)
-  const rear = hinged(rearHip)
   for (let leg = 0; leg < 3; leg++) {
+    const hip: Point = [1.05, -.71, 1.13 - leg]
     const knee: Point = [2.76 + leg * .67, -1.33 + leg * .42, 1.91 - leg * 1.45]
-    const part = leg === 0 ? fore : rear
-    spine(part, 0x334d54, [1.05, -.71, 1.13 - leg], knee, .55, .4)
-    spine(part, 0x176b68, knee, [2.4 + leg * .98, -2.97 + leg * .42, knee[2] + .52], .43, .04)
+    jointed(insect, 'leg', hip, knee,
+      thigh => spine(thigh, 0x334d54, hip, knee, .55, .4),
+      shin => spine(shin, 0x176b68, knee, [2.4 + leg * .98, -2.97 + leg * .42, knee[2] + .52], .43, .04))
   }
-  paired(insect, fore, 'leg', frontHip)
-  paired(insect, rear, 'leg', rearHip)
   const jaw = new Hull()
   spine(jaw, 0x064b56, [0, 0, 0], [.73, 1.89, .81], .64, .46)
   spine(jaw, 0x177879, [.73, 1.89, .81], [.46, 3.48, 1.73], .47, .26)
@@ -462,21 +474,18 @@ function wasp() {
   spine(feeler, 0x714336, [.96, 2.66, 1.34], [2.45, 3.51, 1.78], .13, .04)
   spine(feeler, bone, [2.45, 3.51, 1.78], [3.33, 3.47, 2.16], .06, .003)
   paired(insect, feeler, 'feeler', base)
-  const frontHip: Point = [.79, -.94, 1.65]
-  const rearHip: Point = [.79, -.94, 0]
-  const fore = hinged(frontHip)
-  const rear = hinged(rearHip)
   for (let leg = 0; leg < 3; leg++) {
+    const hip: Point = [.79, -.94, 1.65 - leg * 1.1]
     const knee: Point = [1.91 + leg * .74, -1.51 + leg * .61, 2.36 - leg * 1.61]
     const ankle: Point = [1.42 + leg * 1.36, -3.37 + leg * .51, 3.42 - leg * 1.87]
-    const part = leg === 0 ? fore : rear
-    spine(part, ink, [.79, -.94, 1.65 - leg * 1.1], knee, .29, .16)
-    spine(part, leg === 1 ? shell : 0x543744, knee, ankle, .19, .076)
-    spine(part, bone, ankle, [ankle[0] - .4, ankle[1] - .59, ankle[2] + .16], .093, .003)
-    spine(part, 0x9e795b, knee, [knee[0] + .27, knee[1] + .26, knee[2]], .12, .005)
+    jointed(insect, 'leg', hip, knee, thigh => {
+      spine(thigh, ink, hip, knee, .29, .16)
+      spine(thigh, 0x9e795b, knee, [knee[0] + .27, knee[1] + .26, knee[2]], .12, .005)
+    }, shin => {
+      spine(shin, leg === 1 ? shell : 0x543744, knee, ankle, .19, .076)
+      spine(shin, bone, ankle, [ankle[0] - .4, ankle[1] - .59, ankle[2] + .16], .093, .003)
+    })
   }
-  paired(insect, fore, 'leg', frontHip)
-  paired(insect, rear, 'leg', rearHip)
   const wing = new Hull()
   waspWing(wing)
   paired(insect, wing, 'fin', [.83, 0, 0])
@@ -541,17 +550,16 @@ function fly() {
     const ankle: Point = [1.26 + leg * 1.51, -3.42 + leg * .49, 2.96 - leg * 1.81]
     const hook: Point = [ankle[0] - .29, ankle[1] - .52, ankle[2] + .19]
     const hip: Point = [1.13, -.64, 1.15 - leg * .9]
-    const part = hinged(hip)
-    spine(part, oil, hip, knee, .34, .17)
-    part.geometry(shellShape, jade, shellAt(.24, .26, .24, knee))
-    spine(part, 0x594651, knee, ankle, .18, .074)
-    spine(part, ink, ankle, hook, .11, .065)
-    spine(part, bone, hook, [hook[0] - .32, hook[1] + .05, hook[2] + .25], .08, .004)
-    for (const fraction of [.22, .48, .74]) {
-      const barb = new Vector3(...knee).lerp(new Vector3(...ankle), fraction)
-      spine(part, 0x9b965a, barb.toArray(), [barb.x + .36, barb.y - .21, barb.z + .14], .082, .004)
-    }
-    paired(insect, part, 'leg', hip)
+    jointed(insect, 'leg', hip, knee, thigh => spine(thigh, oil, hip, knee, .34, .17), shin => {
+      shin.geometry(shellShape, jade, shellAt(.24, .26, .24, knee))
+      spine(shin, 0x594651, knee, ankle, .18, .074)
+      spine(shin, ink, ankle, hook, .11, .065)
+      spine(shin, bone, hook, [hook[0] - .32, hook[1] + .05, hook[2] + .25], .08, .004)
+      for (const fraction of [.22, .48, .74]) {
+        const barb = new Vector3(...knee).lerp(new Vector3(...ankle), fraction)
+        spine(shin, 0x9b965a, barb.toArray(), [barb.x + .36, barb.y - .21, barb.z + .14], .082, .004)
+      }
+    })
   }
   const wing = new Hull()
   wing.face(vein, [[0, .21, 0], [2.13, 1.69, 0], [4.93, 2.32, 0], [6.14, 2.03, 0], [6.61, 1.26, 0], [6.14, .42, 0], [4.58, -.29, 0], [2.41, -.57, 0], [0, -.23, 0]], .13)
@@ -604,21 +612,22 @@ function weaver() {
     [[.98, -.66, 1.76], [2.13, -1.21, 1.02], [2.71, -3.73, 1.58], [1.62, -4.87, 1.96]],
   ]
   for (const [socket, knee, ankle, claw] of legs) {
-    const leg = new Hull()
     const band = new Vector3(...knee).multiplyScalar(.68).toArray()
     const cuff = new Vector3(...knee).lerp(new Vector3(...ankle), .31).toArray()
-    spine(leg, ash, [0, 0, 0], band, .38, .24)
-    spine(leg, chalk, band, knee, .25, .19)
-    leg.geometry(shellShape, ink, shellAt(.29, .29, .29, knee))
-    leg.geometry(shellShape, lime, shellAt(.16, .16, .12, [knee[0], knee[1], knee[2] + .23]), true)
-    spine(leg, ink, knee, cuff, .23, .19)
-    spine(leg, chalk, cuff, ankle, .2, .11)
-    spine(leg, ash, ankle, claw, .16, .006)
-    for (const fraction of [.36, .59, .82]) {
-      const barb = new Vector3(...knee).lerp(new Vector3(...ankle), fraction)
-      spine(leg, ink, barb.toArray(), [barb.x + .35, barb.y + .29, barb.z + .12], .09, .005)
-    }
-    paired(insect, leg, 'fin', socket)
+    jointed(insect, 'fin', [0, 0, 0], knee, thigh => {
+      spine(thigh, ash, [0, 0, 0], band, .38, .24)
+      spine(thigh, chalk, band, knee, .25, .19)
+    }, shin => {
+      shin.geometry(shellShape, ink, shellAt(.29, .29, .29, knee))
+      shin.geometry(shellShape, lime, shellAt(.16, .16, .12, [knee[0], knee[1], knee[2] + .23]), true)
+      spine(shin, ink, knee, cuff, .23, .19)
+      spine(shin, chalk, cuff, ankle, .2, .11)
+      spine(shin, ash, ankle, claw, .16, .006)
+      for (const fraction of [.36, .59, .82]) {
+        const barb = new Vector3(...knee).lerp(new Vector3(...ankle), fraction)
+        spine(shin, ink, barb.toArray(), [barb.x + .35, barb.y + .29, barb.z + .12], .09, .005)
+      }
+    }, socket)
   }
   const fang = new Hull()
   fang.geometry(shellShape, ash, shellAt(.38, .52, .43, [.12, -.24, .14]))
@@ -660,11 +669,10 @@ function mantis() {
     const knee: Point = [2.16 - depth * .47, -.75 + depth * .64, depth]
     const ankle: Point = [1.26 - depth * .77, -3.29, depth + .28]
     const hip: Point = [.4, -1.31, depth]
-    const part = hinged(hip)
-    spine(part, bark, hip, knee, .21, .11)
-    spine(part, husk, knee, ankle, .14, .056)
-    spine(part, ivory, ankle, [ankle[0] - .56, -3.58, depth + .64], .083, .004)
-    paired(insect, part, 'leg', hip)
+    jointed(insect, 'leg', hip, knee, thigh => spine(thigh, bark, hip, knee, .21, .11), shin => {
+      spine(shin, husk, knee, ankle, .14, .056)
+      spine(shin, ivory, ankle, [ankle[0] - .56, -3.58, depth + .64], .083, .004)
+    })
   }
   const wing = new Hull()
   const tip: Point = [-.38, -1.43, -5.72]
@@ -738,11 +746,10 @@ function lantern() {
     const knee: Point = [reach, level, .78]
     const ankle: Point = [reach - .54, grip, 1.97]
     const hip: Point = [1, level - .28, .16]
-    const part = hinged(hip)
-    spine(part, soot, hip, knee, .25, .14)
-    spine(part, plum, knee, ankle, .16, .083)
-    spine(part, ridge, ankle, [reach - 1.19, grip + .09, 2.65], .097, .008)
-    paired(insect, part, 'leg', hip)
+    jointed(insect, 'leg', hip, knee, thigh => spine(thigh, soot, hip, knee, .25, .14), shin => {
+      spine(shin, plum, knee, ankle, .16, .083)
+      spine(shin, ridge, ankle, [reach - 1.19, grip + .09, 2.65], .097, .008)
+    })
   }
   const wing = new Hull()
   const tip: Point = [5.28, -.83, .51]
@@ -782,20 +789,15 @@ function hornet() {
   spine(feeler, pitch, base, [.87, 2.36, 2.58], .15, .09)
   spine(feeler, chitin, [.87, 2.36, 2.58], [2.39, 2.87, 1.43], .11, .025)
   paired(insect, feeler, 'feeler', base)
-  const frontHip: Point = [.89, -.28, 1.118]
-  const rearHip: Point = [.89, -.28, -.3]
-  const fore = hinged(frontHip)
-  const rear = hinged(rearHip)
   for (const [reach, height, depth] of [[2.09, -1.11, 1.72], [2.69, -.53, .27], [3.13, .11, -1.18]]) {
+    const hip: Point = [.89, -.28, depth * .65]
     const knee: Point = [reach, height, depth]
     const foot: Point = [reach - .26, height - 1.36, depth + .39]
-    const part = depth > 1 ? fore : rear
-    spine(part, pitch, [.89, -.28, depth * .65], knee, .27, .14)
-    spine(part, brass, knee, foot, .15, .055)
-    spine(part, chitin, foot, [reach - .72, height - 1.72, depth + .65], .08, .006)
+    jointed(insect, 'leg', hip, knee, thigh => spine(thigh, pitch, hip, knee, .27, .14), shin => {
+      spine(shin, brass, knee, foot, .15, .055)
+      spine(shin, chitin, foot, [reach - .72, height - 1.72, depth + .65], .08, .006)
+    })
   }
-  paired(insect, fore, 'leg', frontHip)
-  paired(insect, rear, 'leg', rearHip)
   const wing = new Hull()
   const tip: Point = [5.38, 2.03, -.81]
   const fork: Point = [3.17, .82, -.47]
@@ -841,11 +843,10 @@ function dragonfly() {
     const knee: Point = [reach, -1.37, depth]
     const claw: Point = [reach * .47, -2.07, depth + 1.02]
     const hip: Point = [.58, -.33, depth]
-    const part = hinged(hip)
-    spine(part, gunmetal, hip, knee, .16, .089)
-    spine(part, cobalt, knee, claw, .11, .044)
-    spine(part, silver, claw, [claw[0] - .16, -1.77, claw[2] + .26], .05, .004)
-    paired(insect, part, 'leg', hip)
+    jointed(insect, 'leg', hip, knee, thigh => spine(thigh, gunmetal, hip, knee, .16, .089), shin => {
+      spine(shin, cobalt, knee, claw, .11, .044)
+      spine(shin, silver, claw, [claw[0] - .16, -1.77, claw[2] + .26], .05, .004)
+    })
   }
   for (const side of [1, -1]) {
     const wing = new Hull()
@@ -946,17 +947,16 @@ function queen() {
   ]
   for (const [index, [knee, ankle, hook]] of legs.entries()) {
     const hip: Point = [1.47, -.66, 1.41 - index * 1.3]
-    const part = hinged(hip)
-    spine(part, oil, hip, knee, .56, .32)
-    part.geometry(shellShape, jade, shellAt(.44, .48, .44, knee))
-    spine(part, 0x504048, knee, ankle, .36, .17)
-    spine(part, ink, ankle, hook, .21, .105)
-    spine(part, bone, hook, [hook[0] - .56, hook[1] + .21, hook[2] + .37], .13, .004)
-    for (let tooth = 0; tooth < 7; tooth++) {
-      const barb = new Vector3(...knee).lerp(new Vector3(...ankle), tooth * .14)
-      spine(part, tooth % 2 ? brass : bone, barb.toArray(), [barb.x + .83 - tooth * .06, barb.y + .42 - tooth * .14, barb.z + .3], .135, .004)
-    }
-    paired(insect, part, 'leg', hip)
+    jointed(insect, 'leg', hip, knee, thigh => spine(thigh, oil, hip, knee, .56, .32), shin => {
+      shin.geometry(shellShape, jade, shellAt(.44, .48, .44, knee))
+      spine(shin, 0x504048, knee, ankle, .36, .17)
+      spine(shin, ink, ankle, hook, .21, .105)
+      spine(shin, bone, hook, [hook[0] - .56, hook[1] + .21, hook[2] + .37], .13, .004)
+      for (let tooth = 0; tooth < 7; tooth++) {
+        const barb = new Vector3(...knee).lerp(new Vector3(...ankle), tooth * .14)
+        spine(shin, tooth % 2 ? brass : bone, barb.toArray(), [barb.x + .83 - tooth * .06, barb.y + .42 - tooth * .14, barb.z + .3], .135, .004)
+      }
+    })
   }
   const wing = new Hull()
   const ribs = [[0, .24, -.25], [1.83, 1.81, -.59], [3.62, 2.52, -.61], [5.14, 2.89, -.37], [6.52, 2.73, .08], [7.39, 2.23, .69], [7.77, 1.65, 1.37]]
@@ -991,14 +991,13 @@ function midge() {
     part.geometry(segment, ink, shellAt(1.17, .93, .92, [0, -.92, -1.64]))
     part.geometry(segment, 0xff3957, shellAt(.56, .5, .56, [0, -1.21, -2.23]), true)
   })
-  const hip: Point = [.61, -.41, .52]
-  const legs = hinged(hip)
   for (const offset of [0, .53, 1.06]) {
+    const hip: Point = [.61, -.41, .52]
     const knee: Point = [1.8 + offset * .23, -1.04, .96 - offset]
-    spine(legs, ink, hip, knee, .24, .12)
-    spine(legs, 0x897456, knee, [1.09 + offset * .45, -1.99, 1.34 - offset], .14, .009)
+    jointed(insect, 'leg', hip, knee,
+      thigh => spine(thigh, ink, hip, knee, .24, .12),
+      shin => spine(shin, 0x897456, knee, [1.09 + offset * .45, -1.99, 1.34 - offset], .14, .009))
   }
-  paired(insect, legs, 'leg', hip)
   const wing = new Hull()
   wing.face(0xbcd3a4, [[0, .18, 0], [2.6, 1.39, 0], [3.79, 1.19, 0], [4.1, .55, 0], [3.28, -.08, 0], [1.52, -.36, 0]], .08)
   spine(wing, 0x404f3c, [0, 0, .04], [3.97, .66, .04], .125, .025)
@@ -1031,28 +1030,27 @@ type SpiderFrame = [front: SpiderLeg, middleFront: SpiderLeg, middleRear: Spider
 function spiderLegs(root: THREE.Group, frame: SpiderFrame, width: number, shell: number, band: number, style: 'smooth' | 'hairy' | 'royal' | 'young' = 'smooth') {
   frame.forEach(([knee, ankle, claw], index) => {
     const hip: Point = [1, -.18, 1.57 - index * .61]
-    const part = hinged(hip)
-    spine(part, shell, hip, knee, width, width * .74)
-    spine(part, shell, knee, ankle, width * .87, width * .48)
-    spine(part, style === 'young' ? band : style === 'royal' ? silk : ink, ankle, claw, width * .58, .008)
-    if (style !== 'young') {
-      part.geometry(jointShape, band, shellAt(width * 1.22, width * 1.22, width * 1.22, knee))
-      part.geometry(jointShape, band, shellAt(width * .75, width * .75, width * .75, ankle))
-    }
-    if (style === 'hairy' || style === 'royal') {
-      const royal = style === 'royal'
-      const count = royal ? 4 : 9
-      for (let tooth = 0; tooth < count; tooth++) {
-        const base = new Vector3(...knee).lerp(new Vector3(...ankle), tooth / count)
-        const end = base.clone().add(new Vector3(royal ? .47 : .32, royal ? .81 : .45, tooth % 2 ? -.29 : .31))
-        spine(part, tooth % 2 ? band : shell, base.toArray(), end.toArray(), width * (royal ? .55 : .24), .004)
+    const royal = style === 'royal'
+    jointed(root, 'leg', hip, knee, thigh => {
+      spine(thigh, shell, hip, knee, width, width * .74)
+      if (royal) spine(thigh, orchid, hip, knee, width * .72, width * .99)
+    }, shin => {
+      spine(shin, shell, knee, ankle, width * .87, width * .48)
+      spine(shin, style === 'young' ? band : royal ? silk : ink, ankle, claw, width * .58, .008)
+      if (style !== 'young') {
+        shin.geometry(jointShape, band, shellAt(width * 1.22, width * 1.22, width * 1.22, knee))
+        shin.geometry(jointShape, band, shellAt(width * .75, width * .75, width * .75, ankle))
       }
-      if (royal) {
-        spine(part, orchid, hip, knee, width * .72, width * .99)
-        part.geometry(shellShape, serum, shellAt(.13, .13, .13, [knee[0], knee[1], knee[2] + width]), true)
+      if (style === 'hairy' || royal) {
+        const count = royal ? 4 : 9
+        for (let tooth = 0; tooth < count; tooth++) {
+          const base = new Vector3(...knee).lerp(new Vector3(...ankle), tooth / count)
+          const end = base.clone().add(new Vector3(royal ? .47 : .32, royal ? .81 : .45, tooth % 2 ? -.29 : .31))
+          spine(shin, tooth % 2 ? band : shell, base.toArray(), end.toArray(), width * (royal ? .55 : .24), .004)
+        }
+        if (royal) shin.geometry(shellShape, serum, shellAt(.13, .13, .13, [knee[0], knee[1], knee[2] + width]), true)
       }
-    }
-    paired(root, part, 'leg', hip)
+    })
   })
 }
 

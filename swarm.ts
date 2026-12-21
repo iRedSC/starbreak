@@ -1,4 +1,4 @@
-import { CatmullRomCurve3, MathUtils, Matrix4, Quaternion, Vector3 } from 'three'
+import { CatmullRomCurve3, MathUtils, Matrix4, type Object3D, Quaternion, Vector3 } from 'three'
 import type { Course, Track } from './choreography'
 import { flyEmitter, glow, lanternEmitter, swarm, warpTrail, weaverEmitter } from './models'
 import type { Kind } from './lives'
@@ -132,17 +132,17 @@ export function spring(state: Leap, { time, position, perch, stopped }: LeapSign
 export type Cue = { by: 'barrage' } | { by: 'self', at: number | null }
 
 /**
- * How each spider's eight legs walk. `rate` is strides per second at rest and `hurry` how many more per
- * 100 m/s of speed; `swing` is how far each leg reaches; `heave` how much the abdomen swells with each breath
+ * How each spider's eight legs float. `rate` is how fast they drift at rest and `hurry` how much faster per
+ * 100 m/s of speed; `swing` is how far each leg drifts; `heave` how much the abdomen swells with each breath
  * and `breath` breaths per second; `roll` how much it leans into a turn.
  */
 const gait = {
-  spitter: { rate: 1.3, hurry: 1.6, swing: .3, heave: .05, breath: .9, roll: .3 },
-  jumper: { rate: 1, hurry: 1.4, swing: .28, heave: .05, breath: 1.1, roll: .4 },
-  widow: { rate: .35, hurry: 1, swing: .16, heave: .07, breath: .45, roll: .15 },
-  tarantula: { rate: .7, hurry: 1.4, swing: .26, heave: .07, breath: .6, roll: .2 },
+  spitter: { rate: .26, hurry: .3, swing: 1, heave: .05, breath: .9, roll: .3 },
+  jumper: { rate: .22, hurry: .3, swing: .9, heave: .05, breath: 1.1, roll: .4 },
+  widow: { rate: .14, hurry: .2, swing: 1.1, heave: .07, breath: .45, roll: .15 },
+  tarantula: { rate: .18, hurry: .25, swing: 1, heave: .07, breath: .6, roll: .2 },
   matriarch: { rate: .35, hurry: .6, swing: .18, heave: .05, breath: .3, roll: .12 },
-  spiderling: { rate: 3.4, hurry: 2.5, swing: .38, heave: .04, breath: 2, roll: .5 },
+  spiderling: { rate: .6, hurry: .5, swing: 1.3, heave: .04, breath: 2, roll: .5 },
 } as const
 type Spider = keyof typeof gait
 const isSpider = (species: Species): species is Spider => species in gait
@@ -321,6 +321,8 @@ export class Raider {
   private readonly legs
   private readonly feelers
   private readonly tail
+  /** The lower half of each two-piece leg, by the limb it hangs from. */
+  private readonly knees = new Map<Object3D, Object3D>()
   /** Which way it is facing. It turns toward you at its own pace rather than snapping to you. */
   private readonly facing = new Quaternion()
   private posedAt: number | null = null
@@ -359,7 +361,7 @@ export class Raider {
   private hops = 0
   private readonly ahead = new Vector3()
   private readonly across = new Vector3()
-  /** How far through its walk cycle and its breathing a spider is, in radians: they speed up and slow down smoothly. */
+  /** How far through its leg drift and its breathing a spider is, in radians: they speed up and slow down smoothly. */
   private stride = 0
   private breath = 0
   flash = 0
@@ -374,6 +376,10 @@ export class Raider {
     this.legs = this.body.children.filter(part => part.name === 'leg')
     this.feelers = this.body.children.filter(part => part.name === 'feeler')
     this.tail = this.body.children.find(part => part.name === 'tail')
+    for (const limb of [...this.legs, ...this.fins]) {
+      const knee = limb.getObjectByName('knee')
+      if (knee) this.knees.set(limb, knee)
+    }
     this.charge = glow(this.body, 0xff7624, standing[species] === 'boss' ? 2.5 : 12, [0, -.63, 3.94], 0)
     this.leap = leaps(species) ? { stage: 'perched', until: leaper[species].firstPerch } : null
     this.scale = size[species] * (run ? 1.08 : 1)
@@ -417,6 +423,25 @@ export class Raider {
     return this.body.localToWorld(out.set(...point))
   }
 
+  /**
+   * Floats a leg as if weightless: a slow sweep out of step with the other legs, the shin trailing the thigh
+   * so each swing ripples down to the claw. `cycle` is how far through its drift it is, in radians.
+   * `curl` (0 to 1) draws it in toward the body for an attack and stills it; `reach` scales the drift.
+   * `lift` swings the whole leg forward (-) or back (+), `splay` out (-) or in (+), on top of the drift.
+   */
+  private drift(limb: Object3D, cycle: number, place: number, curl: number, reach = 1, lift = 0, splay = 0) {
+    const phase = cycle + this.index * 1.7 + place * 2.4
+    const loose = reach * (1 - .7 * curl)
+    limb.rotation.x = .26 * loose * Math.sin(phase) + lift
+    limb.rotation.y = .2 * loose * Math.sin(phase * .73 + 1.1) * limb.scale.x
+    limb.rotation.z = (.16 * loose * Math.sin(phase + .6) + .5 * curl + splay) * limb.scale.x
+    const knee = this.knees.get(limb)
+    if (knee) {
+      knee.rotation.z = .42 * loose * Math.sin(phase - 1.2) - .55 * curl
+      knee.rotation.y = .22 * loose * Math.sin(phase * .73 - .3)
+    }
+  }
+
   pose(time: number, eye: Vector3, charging = 0) {
     charging = Math.max(charging, this.focus)
     // It always tries to face you, but has to turn to do it: small bugs whip around, big ones swing slowly.
@@ -437,10 +462,7 @@ export class Raider {
     this.body.rotateX(this.pitch)
     // Legs swing loosely out of step with each other and clutch in for an attack; antennae twitch; the abdomen breathes and curls under.
     const attack = Math.max(charging, this.diving ? 1 : 0)
-    if (!isSpider(this.species)) this.legs.forEach((leg, place) => {
-      leg.rotation.x = .14 * Math.sin(time * 2.6 + this.index * 1.7 + place * 1.3)
-      leg.rotation.z = .5 * attack * leg.scale.x
-    })
+    if (!isSpider(this.species)) this.legs.forEach((leg, place) => this.drift(leg, time * 1.3, place, attack))
     this.feelers.forEach((feeler, place) => {
       feeler.rotation.x = .22 * Math.sin(time * 7.3 + this.index + place * 2.1) * Math.max(0, Math.sin(time * 1.1 + this.index + place))
       feeler.rotation.z = .1 * Math.sin(time * 1.9 + this.index) * feeler.scale.x
@@ -492,7 +514,7 @@ export class Raider {
       this.braced = charging >= 1
       this.body.rotateZ(bank * .25)
       this.body.rotateX(-charging * .35)
-      this.fins.forEach((fin, leg) => fin.rotation.z = (Math.sin(time * 2.3 + this.index + leg * .8) * .15 + charging * .45) * fin.scale.x)
+      this.fins.forEach((fin, leg) => this.drift(fin, time * 1.3, leg, charging, 1.6))
       for (const jaw of this.jaws) jaw.rotation.z = (.1 + charging * .6) * jaw.scale.x
     } else if (this.species === 'mantis') {
       // Holds still with arms flung wide as the warning, then keeps them wide and flares its wings through the lunge.
@@ -539,8 +561,7 @@ export class Raider {
   }
 
   /**
-   * A spider's body language. Its eight legs reach forward and back in a wave that runs from the front pair to
-   * the rear, each side half a step behind the other, quicker the faster it moves. The fangs flex open with the
+   * A spider's body language. Its eight legs float loose, out of step, drifting quicker the faster it moves. The fangs flex open with the
    * wind-up and the abdomen swells and settles as it breathes, faster while it charges. On top of that, each
    * one's own tell. Any part a model lacks is simply not moved.
    */
@@ -611,11 +632,9 @@ export class Raider {
     this.stride += elapsed * tau * (rate + hurry * speed / 100) * walk
     this.legs.forEach((leg, place) => {
       const pair = place >> 1
-      const phase = this.stride - pair * Math.PI / 2 + (place & 1) * Math.PI + this.index
       const raise = pair === 0 ? front : pair === 1 ? second : 0
-      leg.rotation.x = swing * walk * Math.sin(phase) + sweep + raise
-      // Each leg lifts a little as it swings forward, and a raised leg splays out.
-      leg.rotation.z = (clutch - .1 * walk * Math.max(0, Math.cos(phase)) + .3 * raise) * leg.scale.x
+      // Drawn in, the drift stills; splayed wide or raised, the leg spreads out instead. A raised leg splays.
+      this.drift(leg, this.stride, place, MathUtils.clamp(clutch / .7, 0, 1), swing * walk, sweep + raise, Math.min(0, clutch) + .3 * raise)
     })
     const twitch = Math.max(0, Math.sin(time * 4.3 + this.index)) ** 6
     for (const jaw of this.jaws) jaw.rotation.z = (.08 + twitch * .15 + charging * .55) * jaw.scale.x
