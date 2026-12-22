@@ -382,9 +382,11 @@ function animate(now: number) {
   } else return
   // The jump whites out as it accelerates, and the new level fades in from white.
   fade = mode === 'jumping' ? Math.min(1, (jumpTime / (jumpLength - .15)) ** 2.5) : Math.max(0, fade - delta / 1.1)
+  if (battle.flash) fade = battle.flash
+  battle.flash = 0
   element('fade').style.opacity = String(fade)
   world.sky.position.copy(pilot.camera.position)
-  screen.draw(scene, pilot.camera, pilot.speedFraction + (mode === 'jumping' ? jumpTime * 2.4 : fade * 2))
+  screen.draw(scene, pilot.camera, pilot.speedFraction + pilot.rush + (mode === 'jumping' ? jumpTime * 2.4 : fade * 2))
   drawHud(pilot, battle, delta)
 }
 requestAnimationFrame(animate)

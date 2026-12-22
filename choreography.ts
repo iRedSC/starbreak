@@ -15,6 +15,8 @@ export type Choreography = {
    * Each starts well outside it and ends near the formation. Waves take them in turn.
    */
   entries: Point[][]
+  /** The paths start out of sight inside the landmark, so waves fly out of it instead of warping in from far off. */
+  hidden?: true
   /** How many formation slots there are. Must cover every route-flying bug that can be alive at once. */
   slots: number
   /**
@@ -106,6 +108,7 @@ export class Track {
 export class Course {
   readonly entries: Track[]
   readonly slots: number
+  readonly hidden: boolean
   /** How many beats into the level's music we are, set every frame by whoever knows. */
   beat = 0
   /**
@@ -121,6 +124,7 @@ export class Course {
   constructor(private dance: Choreography, colliders: readonly Box[], rocks: readonly Ball[] = []) {
     this.entries = dance.entries.map(points => new Track(points, colliders, rocks))
     this.slots = dance.slots
+    this.hidden = dance.hidden ?? false
   }
 
   /** Where formation slot `slot` is at `time`, in world space. */

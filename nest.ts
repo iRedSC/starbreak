@@ -1,315 +1,226 @@
-// The spider sits in the X=0 quarry face. Five sloped benches follow her leg
-// reach into a narrow throat, sealed by a glazed brass rose at X=940.
-import { BufferGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from 'three'
+// A lone asteroid with a cave in the face that looks at you (+X). A spider that was once a factory fills the
+// cave's mouth, and her legs grip the rock around it. The rock is one list of boulders: they are what you collide with, and the skin you see is
+// shrink-wrapped over the same boulders, so what looks solid is solid.
+import { BufferGeometry, CylinderGeometry, Float32BufferAttribute, IcosahedronGeometry, MathUtils, Matrix4, Quaternion, Vector3 } from 'three'
 import type { Freighter } from './freighter'
-import { legCount } from './limbs'
+import { along, gapAngle, legCount, reach, segments } from './limbs'
 import { glow, Hull } from './models'
 
 type Point = [number, number, number]
-const brass = 0xc58a40, gold = 0xf0c274, copper = 0x9c4934, steel = 0x252031, iron = 0x484051
-const fire = 0xff741e, bone = 0xe3d8bc, red = 0x801e32, turn = 2 * Math.PI
-const polar = (depth: number, radius: number, angle: number) =>
-  new Vector3(depth, radius * Math.cos(angle), radius * Math.sin(angle))
+const tau = 2 * Math.PI
+const polar = (depth: number, radius: number, angle: number) => new Vector3(depth, radius * Math.cos(angle), radius * Math.sin(angle))
+/** A repeatable random number from 0 to 1 for a whole number. */
+const chance = (seed: number) => MathUtils.euclideanModulo(Math.sin(seed * 127.1 + 11.7) * 43758.5453, 1)
+
+/** Old iron, from least to most eaten. */
+const rust = [0x6b4a35, 0x7d3f22, 0x3b2f2b]
+type Boulder = { center: Vector3, radius: number }
+/** The asteroid, from the boulders around the cave's mouth back to its far end. */
+const boulders: Boulder[] = (() => {
+  const all: Boulder[] = []
+  /** A ring of `count` boulders round the cave's axis, each a little out of line and out of size. */
+  const ring = (count: number, depth: number, distance: number, radius: number, rough: number, offset = 0) => {
+    for (let index = 0; index < count; index++) {
+      const seed = all.length * 3
+      all.push({
+        center: polar(depth + rough * (chance(seed) - .5), distance + rough * .5 * chance(seed + 1), (index + offset) * tau / count),
+        radius: radius * (.94 + .12 * chance(seed + 2)),
+      })
+    }
+  }
+  // The lip of the mouth, the face around it, the asteroid's shoulders, and its bulk behind the cave.
+  ring(16, -78, 442, 138, 34)
+  ring(13, -230, 640, 250, 90, .4)
+  ring(10, -500, 640, 330, 130)
+  all.push({ center: new Vector3(-800, 40, -60), radius: 500 }, { center: new Vector3(-1010, -120, 140), radius: 400 }, { center: new Vector3(-930, 210, 150), radius: 360 })
+  // Crags jutting from the lip between her legs.
+  for (const [gap, distance, radius] of [[1, 505, 78], [3, 540, 92], [4, 500, 70], [6, 530, 88], [7, 545, 74]] as const) {
+    all.push({ center: polar(18, distance, gapAngle(gap)), radius })
+  }
+  return all
+})()
+
+/** How softly neighbouring boulders melt into each other. */
+const melt = 22
+/** Melting swells the rock; the skin is drawn in this far to sit back on the boulders you actually hit. */
+const swell = 5
+const offset = new Vector3()
+/** Distance from `point` to the rock's surface, below zero inside. */
+function gapTo(point: Vector3) {
+  let sum = 0
+  for (const { center, radius } of boulders) sum += Math.exp(-(offset.subVectors(point, center).length() - radius) / melt)
+  return -melt * Math.log(sum) + swell
+}
+/** Follows a line from `from` along `heading` until it meets the rock. Returns the last point if it never does. */
+function meet(from: Vector3, heading: Vector3, reach = 2600) {
+  const point = from.clone()
+  for (let step = 0, gone = 0; step < 160 && gone < reach; step++) {
+    const gap = gapTo(point)
+    if (gap < .5) break
+    point.addScaledVector(heading, gap * .8)
+    gone += gap * .8
+  }
+  return point
+}
+/** The rock's surface in front of her at `distance` from the cave's axis: what a leg grips and an orb sits on. */
+export const faceAt = (distance: number, angle: number) => meet(polar(620, distance, angle), new Vector3(-1, 0, 0))
+/** How low a straight leg can lie in slice `theta` before it meets the rock, as an angle from the hip. */
+export function floorAt(theta: number) {
+  const point = new Vector3()
+  let angle = .9
+  for (; angle > -.4; angle -= .02) {
+    for (let range = 240; range <= reach; range += 60) if (gapTo(along(theta, angle, range, point)) < segments[0].girth) return angle + .02
+  }
+  return angle
+}
+
+/** The orbs hang in front of the cave, out past where her legs rest: only a leg coming down gets near one. */
+const orbCount = 6
+const orbRing = { x: 660, radius: 360 }
+
+/** Which way the rock faces at `point`. */
+function normalAt(point: Vector3) {
+  const probe = new Vector3(), step = 6
+  const slope = (x: number, y: number, z: number) =>
+    gapTo(probe.copy(point).add(offset.set(x, y, z))) - gapTo(probe.copy(point).sub(offset.set(x, y, z)))
+  return new Vector3(slope(step, 0, 0), slope(0, step, 0), slope(0, 0, step)).normalize()
+}
+
+/**
+ * Where the skin is looked for: lines cast at the rock from the back of the cave, out round the lip, over the face and
+ * round to the far end, each as [from depth, from radius, heading depth, heading radius].
+ */
+const casts: [number, number, number, number][] = [
+  [-120, 0, -1, 0], [-120, 0, -1, .5], [-120, 0, -.5, 1], [-120, 0, 0, 1], [-60, 60, 0, 1], [40, 130, -.25, 1],
+  [230, 230, -.8, .6], [420, 400, -1, 0], [500, 620, -1, 0], [440, 900, -1, -.25], [150, 1300, -.6, -1], [-300, 1500, -.1, -1],
+  [-700, 1500, 0, -1], [-1150, 1400, .2, -1], [-1900, 900, 1, -.7], [-2000, 0, 1, 0],
+]
+const around = 60, between = 4
+
+const tube = new CylinderGeometry(1, 1, 1, 8).toNonIndexed(), up = new Vector3(0, 1, 0)
+/** A round iron bar from one point to another. */
+function bar(hull: Hull, from: Vector3, to: Vector3, width: number, color: number, flare = false) {
+  const axis = to.clone().sub(from), length = axis.length()
+  if (length < .5) return
+  hull.geometry(tube, color, new Matrix4().compose(from.clone().lerp(to, .5), new Quaternion().setFromUnitVectors(up, axis.divideScalar(length)), new Vector3(width, length, width)), flare)
+}
+
+/** The broken crane claw an orb hangs in, trailing its chain back toward the cave. Built around the orb's centre. */
+export const claw = (() => {
+  const hull = new Hull()
+  for (let prong = 0; prong < 4; prong++) {
+    const turn = prong * tau / 4 + .4, bend = polar(-15, 19, turn)
+    bar(hull, polar(-26, 3, turn), bend, 2.6, rust[prong % 3])
+    bar(hull, bend, polar(3, 17, turn), 1.9, rust[(prong + 1) % 3])
+  }
+  for (let link = 0; link < 7; link++) {
+    const back = new Vector3(-28 - link * 9, 5 * Math.sin(link * .9), 5 * Math.cos(link * .7))
+    bar(hull, back, back.clone().add(new Vector3(-8, link % 2 ? 3 : -3, link % 2 ? -2 : 2)), link % 2 ? 1.6 : 2.6, rust[link % 3])
+  }
+  return hull.build()
+})()
 
 export function nest(): Freighter {
   const hull = new Hull()
-  const colliders: Freighter['colliders'] = []
-  const rocks: NonNullable<Freighter['rocks']> = []
-  const orbs: NonNullable<Freighter['orbs']> = []
-  const lights: Point[] = []
-  const shaft = new CylinderGeometry(1, 1, 1, 6).toNonIndexed()
-  const up = new Vector3(0, 1, 0)
-  function rod(start: Vector3, end: Vector3, radius: number, color: number) {
-    const axis = end.clone().sub(start)
-    const scale = new Vector3(radius, axis.length(), radius)
-    const rotation = new Quaternion().setFromUnitVectors(up, axis.normalize())
-    hull.geometry(shaft, color, new Matrix4().compose(start.clone().lerp(end, .5), rotation, scale), color === fire)
-  }
+  const rocks = boulders.map(({ center, radius }) => ({ center: center.toArray() as Point, radius }))
 
-  const glass: number[] = []
-  const glint = 0x9bcddd
-  function band(inner: Vector3[], outer: Vector3[], colors: number[], windows?: Set<number>) {
-    const batches = colors.map(() => [] as number[])
-    inner.forEach((point, index) => {
-      const next = (index + 1) % inner.length
-      const batch = windows?.has(index) ? glass : batches[Math.floor(index * 1.618) % colors.length]
-      for (const vertex of [point, outer[index], outer[next], point, outer[next], inner[next]]) {
-        batch.push(vertex.x, vertex.y, vertex.z)
-      }
+  // The skin.
+  const rows: Vector3[][] = []
+  for (let row = 0; row <= (casts.length - 1) * between; row++) {
+    const index = Math.min(casts.length - 2, Math.floor(row / between)), share = row / between - index
+    const [depth, radius, deep, wide] = casts[index].map((value, axis) => MathUtils.lerp(value, casts[index + 1][axis], share))
+    rows.push(Array.from({ length: around }, (_, column) => {
+      const angle = (column + (row % 2) / 2) * tau / around
+      const point = meet(polar(depth, radius, angle), polar(deep, wide, angle).normalize())
+      // Chipped a little either way, so it reads as broken rock.
+      const end = row === 0 || row === (casts.length - 1) * between
+      return end ? point : point.addScaledVector(normalAt(point), 13 * (chance(row * around + column) - .55))
+    }))
+  }
+  const stone = [0x9a8ba0, 0x85778c, 0xa898aa, 0x8f8196, 0x786b80]
+  const facets = new Map<number, number[]>()
+  const middle = new Vector3()
+  const facet = (a: Vector3, b: Vector3, c: Vector3, seed: number) => {
+    middle.copy(a).add(b).add(c).divideScalar(3)
+    const out = Math.hypot(middle.y, middle.z)
+    // Black at the back of the cave, lit like coals where her furnace shines on its walls, bare stone outside.
+    const inside = out < 400 ? MathUtils.smoothstep(-middle.x, -30, 210) : 0
+    const base = stone[Math.floor(chance(seed) * stone.length)]
+    const shade = [16, 8, 0].map((shift, channel) => {
+      const lit = (base >> shift & 255) * [1.02, .94, .98][channel]
+      const ember = [150, 58, 34][channel]
+      return Math.round(inside < .5 ? MathUtils.lerp(lit, ember, inside * 2) : MathUtils.lerp(ember, [34, 10, 10][channel], inside * 2 - 1))
     })
-    batches.forEach((vertices, index) => {
-      const shape = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(vertices, 3))
-      hull.geometry(shape, colors[index], new Matrix4(), colors[index] === fire)
-    })
+    // A handful of steps of shade is plenty, and keeps the facets in a few batches.
+    const color = shade.reduce((sum, value) => sum << 8 | (value & 0xf8), 0)
+    const batch = facets.get(color) ?? facets.set(color, []).get(color)!
+    batch.push(...a.toArray(), ...b.toArray(), ...c.toArray())
   }
-  function circle(depth: number, radius: number, count: number, center = new Vector3()) {
-    return Array.from({ length: count }, (_, index) => polar(depth, radius, index * turn / count).add(center))
+  for (let row = 0; row < rows.length - 1; row++) for (let column = 0; column < around; column++) {
+    const next = (column + 1) % around, seed = (row * around + column) * 2
+    const [a, b, c, d] = [rows[row][column], rows[row][next], rows[row + 1][column], rows[row + 1][next]]
+    if (row % 2) { facet(a, d, b, seed); facet(a, c, d, seed + 1) }
+    else { facet(a, c, b, seed); facet(b, c, d, seed + 1) }
   }
-  function ring(center: Vector3, inside: number, outside: number, thickness: number, color: number, count = 24) {
-    const edge = (sign: number, radius: number) => circle(sign * thickness / 2, radius, count, center)
-    const loops = [edge(-1, inside), edge(1, inside), edge(1, outside), edge(-1, outside)]
-    loops.forEach((loop, index) => band(loop, loops[(index + 1) % 4], [color]))
+  for (const [color, vertices] of facets) {
+    hull.geometry(new BufferGeometry().setAttribute('position', new Float32BufferAttribute(vertices, 3)), color, new Matrix4())
   }
 
-  const lip = circle(0, 215, 48)
-  const pit = circle(-150, 215, 48)
-  band(circle(-150, 0, 48), pit, [steel])
-  band(pit, lip, [iron, steel])
-  function crags(depth: number, radius: number, relief: number, jitter: number) {
-    return circle(depth, radius, 48).map((point, index) => {
-      const scale = 1 + relief * (Math.sin(index * 2.7 + depth) + .6 * Math.cos(index * .65))
-      return point.multiplyScalar(scale).setX(depth + jitter * Math.cos(index * 7.4 + depth))
-    })
-  }
-  const cut = crags(0, 705, .032, 0)
-  band(lip, cut, [0x756981, 0x71677e, 0x786f85, 0x706479])
-  let previous = crags(0, 1170, .02, 0)
-  band(cut, previous, [0x564960, 0x493e55, 0x584c66])
-  for (const layer of [crags(-125, 1100, .08, 63), crags(-350, 870, .11, 80),
-    crags(-554, 455, .14, 62), crags(-672, 214, .15, 46), circle(-710, 0, 48)]) {
-    band(previous, layer, [0x443951, 0x504660, 0x382e48, 0x54495d, 0x392f44])
-    previous = layer
-  }
-  colliders.push({ center: [-117, 0, 0], size: [234, 2280, 2280] })
-
-  function gear(center: Vector3, radius: number, teeth: number, depth: number, color: number) {
-    const at = (offset: number) => center.clone().setX(center.x + offset)
-    ring(center, radius * .65, radius * .89, depth, color, teeth * 2)
-    ring(at(1), radius * .12, radius * .31, depth + 2, brass, 12)
-    for (let index = 0; index < teeth; index++) {
-      const angle = index * turn / teeth
-      hull.frame.makeRotationX(angle).setPosition(center)
-      hull.box(color, [0, radius * .925, 0], [depth - 1, radius * .16, radius * 2.65 / teeth])
-      if (index % (teeth / 6) === 0) hull.box(color, [0, radius * .46, 0], [depth - 2, radius * .49, radius * .13])
+  // What is left of the factory she grew out of: pipes sunk in the rock, dead chimneys round the rim, slag vents still
+  // glowing, and the spiders that came out wrong.
+  const thread = (from: Vector3, to: Vector3, width: number, color: number, flare = false) => bar(hull, from, to, width, color, flare)
+  /** A pipe following the rock from one distance out to another, half sunk in it. */
+  const pipe = (angle: number, from: number, to: number, width: number, seed: number) => {
+    let last: Vector3 | null = null
+    for (let distance = from; distance <= to; distance += 45) {
+      const point = faceAt(distance, angle + .05 * Math.sin(distance * .02 + seed))
+      point.addScaledVector(normalAt(point), width * .35)
+      if (last) {
+        thread(last, point, width, rust[seed % 3])
+        const collar = last.clone().lerp(point, .5), axis = point.clone().sub(last).normalize().multiplyScalar(4)
+        thread(collar.clone().sub(axis), collar.clone().add(axis), width * 1.3, rust[(seed + 1) % 3])
+      }
+      last = point
     }
-    hull.frame.identity()
   }
-
-  ring(new Vector3(-6, 0, 0), 150, 238, 16, brass, 96)
-  ring(new Vector3(5, 0, 0), 151, 162, 8, gold, 96)
-  ring(new Vector3(4, 0, 0), 172, 208, 6, steel, 96)
-  ring(new Vector3(7, 0, 0), 186, 194, 4, copper, 96)
-  ring(new Vector3(5, 0, 0), 211, 222, 7, gold, 96)
-  for (let tooth = 0; tooth < 96; tooth++) {
-    hull.frame.makeRotationX(tooth * turn / 96)
-    hull.box(brass, [5, 233, 0], [10, 21, 8])
-  }
-  hull.frame.identity()
-  ring(new Vector3(3, 0, 0), 236, 283, 10, steel, 64)
-  ring(new Vector3(10, 0, 0), 248, 270, 9, brass, 64)
-  ring(new Vector3(11, 0, 0), 274, 279, 4, fire, 64)
-  ring(new Vector3(-44, 0, 0), 206, 218, 19, copper, 48)
-  ring(new Vector3(-82, 0, 0), 208, 217, 8, fire, 48)
-  for (let index = 0; index < legCount; index++) {
-    const angle = (index + .5) * turn / legCount
-    gear(polar(19, 271, angle), 25, 12, 7, copper)
-    const along = (depth: number, radius: number, side = 0) =>
-      polar(depth, radius, angle).add(polar(0, side, angle + Math.PI / 2))
-    hull.frame.makeRotationX(angle)
-    hull.box(steel, [1, 445, 0], [6, 338, 110])
-    hull.box(iron, [4, 569, 0], [5, 123, 139])
-    hull.box(red, [7, 598, 0], [4, 47, 112])
+  for (let gap = 0; gap < legCount; gap++) {
+    const angle = gapAngle(gap)
+    pipe(angle - .13, 335, 560, 9, gap)
+    pipe(angle + .1, 350, 515, 6, gap + 1)
+    // A slag vent.
+    const vent = faceAt(455, angle), out = normalAt(vent)
+    thread(vent.clone().addScaledVector(out, -8), vent.clone().addScaledVector(out, 9), 24, rust[2])
+    thread(vent.clone().addScaledVector(out, 8), vent.clone().addScaledVector(out, 10.5), 17, gap % 3 ? 0x3a1206 : 0xb8380c, gap % 3 === 0)
+    // Chimneys on the rim, leaning every way.
     for (const side of [-1, 1]) {
-      hull.box(copper, [6, 397, side * 47], [7, 215, 10])
-      hull.box(fire, [10, 597, side * 30], [4, 27, 9], true)
-    }
-    hull.frame.identity()
-    for (const side of [-1, 1]) {
-      for (const distance of [311, 486, 613]) {
-        rod(along(3, distance, side * 46), along(15, distance, side * 46), 7, gold)
+      const root = meet(polar(-330, 1500, angle + side * .13), polar(0, -1, angle + side * .13).normalize())
+      const lean = polar(.5 * chance(gap * 7 + side), 1, angle + side * .13 + .35 * (chance(gap * 3 + side) - .5)).normalize()
+      const tall = 110 + 90 * chance(gap * 5 + side), wide = 15 + 9 * chance(gap + side * 3)
+      const top = root.clone().addScaledVector(lean, tall)
+      thread(root.clone().addScaledVector(lean, -40), top, wide, rust[(gap + side + 3) % 3])
+      for (const share of [.35, .7, .97]) {
+        const band = root.clone().lerp(top, share)
+        thread(band.clone().addScaledVector(lean, -5), band.clone().addScaledVector(lean, 5), wide * 1.22, rust[(gap + 1) % 3])
       }
-      const elbow = along(9, 482, side * 130)
-      rod(along(9, 541, side * 42), elbow, 8, copper)
-      rod(elbow, along(9, 340, side * 88), 8, copper)
-      rod(along(10, 339, side * 88), along(10, 288, side * 30), 6, brass)
+      thread(top, top.clone().addScaledVector(lean, 1), wide * .75, 0x120c0a)
     }
-    rod(along(10, 280), along(10, 583), 12, brass)
-    for (const distance of [304, 451, 480, 559]) rod(along(9, distance), along(9, distance + 13), 16, iron)
-    gear(along(15, 375), 72, 24, 10, brass)
-    gear(along(14, 413, 96), 39, 12, 9, copper)
-    gear(along(15, 526), 43, 12, 10, gold)
-    lights.push(along(21, 597).toArray())
-    const crossing = polar(6, 462, angle + turn / 16)
-    rod(along(6, 526, 41), crossing, 5, steel)
-    rod(crossing, polar(6, 526, angle + turn / 8 - .078), 5, steel)
-    rod(crossing, polar(6, 285, angle + turn / 16), 4, brass)
-  }
-
-  for (let index = 0; index < 4; index++) {
-    const angle = index * turn / 4
-    const at = polar(50, 600, angle)
-    const facing = polar(1, -.35, angle).normalize()
-    orbs.push({ at: at.toArray(), facing: facing.toArray() })
-    const seat = (depth: number) => at.clone().setX(depth)
-    ring(seat(5), 12, 67, 14, steel)
-    ring(seat(14), 49, 61, 8, gold)
-    for (let step = 0; step < 4; step++) ring(seat(15 + step * 5), 14, 33 - step * 2, 3, step % 2 ? brass : copper)
-    ring(seat(33), 15, 23, 4, fire)
-    for (let claw = 0; claw < 4; claw++) {
-      const slope = angle + (claw + .5) * turn / 4
-      const knuckle = seat(31).add(polar(0, 43, slope))
-      rod(seat(11).add(polar(0, 53, slope)), knuckle, 10, copper)
-      rod(knuckle, seat(43).add(polar(0, 23, slope)), 6, gold)
-    }
-  }
-
-  const shell = new IcosahedronGeometry(1, 0)
-  for (const index of [0, 3, 5]) {
-    const angle = (index + 1) * turn / 8
-    const anchor = polar(18, 310, angle - .21)
-    const far = polar(17, 561, angle + .23)
-    const near = polar(15, 525, angle - .24)
-    for (let rib = 0; rib <= 5; rib++) {
-      const end = near.clone().lerp(far, rib / 5)
-      rod(anchor, end, 1.6, bone)
-      if (rib === 0) continue
-      const last = near.clone().lerp(far, (rib - 1) / 5)
-      for (const length of [.42, .68, .91]) rod(anchor.clone().lerp(last, length), anchor.clone().lerp(end, length), 1, bone)
-    }
-    const husk = anchor.clone().lerp(far, .64).setX(16)
-    hull.frame.makeRotationX(angle + .7).setPosition(husk)
-    hull.geometry(shell, 0xb7a790, new Matrix4().makeScale(8, 27, 13))
-    hull.geometry(shell, red, new Matrix4().makeScale(7, 11, 10).setPosition(0, 23, 0))
-    for (const side of [-1, 1]) {
-      for (let leg = 0; leg < 4; leg++) {
-        const knee = new Vector3(1, 26 - leg * 10, side * (19 + leg * 3))
-        rod(new Vector3(0, 15 - leg * 4, 0), knee, 2, bone)
-        rod(knee, new Vector3(4, knee.y - 16, side * 14), 1.5, bone)
+    // The ones that came out wrong.
+    for (let reject = 0; reject < 2; reject++) {
+      const seed = gap * 13 + reject * 5, spot = faceAt(385 + 150 * chance(seed), angle + .22 * (chance(seed + 1) - .5)), size = 10 + 6 * chance(seed + 2)
+      spot.addScaledVector(normalAt(spot), size * .4)
+      hull.geometry(new IcosahedronGeometry(size, 1), rust[reject], new Matrix4().setPosition(spot))
+      for (let limb = 0; limb < 5; limb++) {
+        const turn = limb * 1.3 + seed, elbow = spot.clone().add(polar(size * 1.3, size * 1.1, turn))
+        thread(spot, elbow, 1.8, rust[2])
+        thread(elbow, spot.clone().add(polar(size * .3, size * 2.1, turn + .3)), 1.3, rust[1])
       }
     }
-    hull.frame.identity()
   }
 
-  for (const index of [0, 1, 3, 4, 5, 7]) {
-    const mouth = polar(14, 430, index * turn / 8)
-    ring(mouth, 44, 56, 13, steel)
-    ring(mouth.clone().setX(21), 45, 50, 5, copper)
-    band(circle(2, 0, 24, mouth), circle(2, 45, 24, mouth), [0x070510])
-  }
-
-  const sides = 13
-  const half = Math.PI / sides
-  const slopes = [.12, .5, .87, 1.2, 1.455]
-  const radiusAt = (depth: number, slope: number) => 220 + (860 - (depth - 40) * Math.sin(slope)) / Math.cos(slope)
-  const throat = radiusAt(900, slopes[slopes.length - 1])
-  const benches = slopes.map((slope, index) => {
-    const next = slopes[index + 1]
-    const depth = next === undefined ? 900 : 40 + 860 * (Math.cos(slope) - Math.cos(next)) / Math.sin(next - slope)
-    return { depth, radius: radiusAt(depth, slope), slope }
-  })
-  benches.push({ depth: 940, radius: throat, slope: 0 })
-  const polygon = (depth: number, radius: number) => Array.from({ length: sides }, (_, panel) =>
-    polar(depth, radius / Math.cos(half), (2 * panel - 1) * half))
-  let start = 0, wide = radiusAt(0, slopes[0])
-  const quarry = [0x41364f, 0x54455d, 0x4b405a, 0x372f47, 0x62516b]
-  for (const [tier, { depth, radius, slope }] of benches.entries()) {
-    const length = Math.hypot(depth - start, radius - wide)
-    const front = polygon(depth, radius)
-    const back = polygon(start, wide)
-    const windows = new Set(tier === 1 || tier === 2 ? [2, 3, 4, 9, 10] : [])
-    band(back, front, quarry, windows)
-    const seam = polygon(depth - 5 * Math.cos(slope), radius + 5 * Math.sin(slope) - 2)
-    const stripe = polygon(depth - 16 * Math.cos(slope), radius + 16 * Math.sin(slope) - 2)
-    band(stripe, seam, tier % 2 ? [copper] : [0x89778d, 0x7a687f])
-    for (let panel = 0; panel < sides; panel++) {
-      const spin = panel * half * 2
-      const center = polar((start + depth) / 2 + 22 * Math.sin(slope), (wide + radius) / 2 + 22 * Math.cos(slope), spin)
-      const size: Point = [slope ? length + 4 : length, 44, 2 * wide * Math.tan(half) + 6]
-      colliders.push({ center: center.toArray(), size, spin, tilt: -slope })
-      hull.frame.makeRotationX(spin).multiply(new Matrix4().makeRotationZ(-slope)).setPosition(center)
-      if (windows.has(panel)) {
-        const edge = (fraction: number, side: number) => new Vector3(length * (fraction - .5), -22,
-          side * (wide + fraction * (radius - wide)) * Math.tan(half))
-        for (const side of [-1, 1]) {
-          const inset = new Vector3(0, -3, -side * 9)
-          rod(edge(0, side).add(inset), edge(1, side).add(inset), 1.5, glint)
-          if (side === 1 || !windows.has(panel - 1)) rod(edge(0, side), edge(1, side), 9, brass)
-        }
-        for (const fraction of [0, .5, 1]) {
-          const girth = fraction === .5 ? 3 : 8
-          if (fraction !== 0 || tier === 1) rod(edge(fraction, -1), edge(fraction, 1), girth, brass)
-          const inset = new Vector3((fraction === 1 ? -1 : 1) * (girth + 1), -2, 0)
-          rod(edge(fraction, -1).add(inset), edge(fraction, 1).add(inset), 1.3, glint)
-        }
-        hull.frame.multiply(new Matrix4().makeTranslation(0, 0, edge(.5, 1).z))
-      } else if (tier < 4) {
-        const paint = (panel + tier) % 3 === 0 ? copper : iron
-        hull.box(steel, [0, -22, 0], [length, 5, 54])
-        for (const side of [-1, 1]) {
-          rod(new Vector3(-length / 2, -25, side * 16), new Vector3(length / 2, -25, side * 16), 5, paint)
-        }
-        for (const offset of [-.33, .33]) hull.box(brass, [length * offset, -26, 0], [9, 11, 51])
-      }
-      if (tier < 4 && (panel + tier * 2) % 4 === 0) {
-        hull.box(steel, [0, -24, 0], [74, 18, 66])
-        for (let slot = -2; slot <= 2; slot++) hull.box(fire, [slot * 12, -34, 0], [6, 3, 44], true)
-        if (tier < 3) lights.push(new Vector3(0, -40, 0).applyMatrix4(hull.frame).toArray())
-      }
-      hull.frame.identity()
-      if (tier < 2) {
-        const angle = spin - half
-        const normal = (slope + slopes[tier + 1]) / 2
-        const boulder = front[panel].clone().add(polar(43 * Math.sin(normal), 43 * Math.cos(normal), angle))
-        const extent = 56 + panel % 4
-        rocks.push({ center: boulder.toArray(), radius: extent })
-        hull.geometry(new IcosahedronGeometry(extent, 1), quarry[panel % quarry.length], new Matrix4().setPosition(boulder))
-      }
-    }
-    start = depth
-    wide = radius
-  }
-
-  for (let index = 0; index < 8; index++) {
-    const angle = (index + .5) * turn / 8
-    const hub = polar(10, 875, angle)
-    for (const side of [-1, 1]) {
-      const offset = polar(0, side * 35, angle + Math.PI / 2)
-      rod(polar(10, 630, angle).add(offset), polar(10, 1080, angle).add(offset), 11, side === 1 ? copper : steel)
-    }
-    gear(hub, index % 2 ? 102 : 148, 24, 20, index % 2 ? copper : brass)
-    if (index % 2) continue
-    const tip = polar(262, 1040, angle + .15)
-    const hanging = polar(114, 1000, angle - .16)
-    for (let rib = 0; rib <= 6; rib++) {
-      const end = hanging.clone().lerp(tip, rib / 6)
-      rod(hub, end, 1.8, bone)
-      if (rib === 0) continue
-      const last = hanging.clone().lerp(tip, (rib - 1) / 6)
-      for (const fraction of [.52, .73, .94]) rod(hub.clone().lerp(last, fraction), hub.clone().lerp(end, fraction), 1.2, bone)
-    }
-    const husk = hub.clone().lerp(hanging, .76)
-    hull.geometry(shell, 0xd3c6a7, new Matrix4().makeScale(22, 37, 18).setPosition(husk))
-    for (let link = 0; link < 9; link++) {
-      const point = polar(27 + link * 25, 1040 - 38 * Math.sin(link * Math.PI / 8), angle - .16)
-      if (link % 2) ring(point, 9, 15, 6, brass, 8)
-      else rod(point.clone().setX(point.x - 24), point.clone().setX(point.x + 24), 6, iron)
-    }
-  }
-
-  const gate = new Vector3(952, 0, 0)
-  colliders.push({ center: gate.toArray(), size: [24, 606, 606] })
-  ring(gate, 269, 304, 24, steel, 64)
-  ring(new Vector3(940, 0, 0), 267, 276, 8, brass, 64)
-  const rim = circle(940, 269, 64)
-  rim.forEach((point, index) => glass.push(940, 0, 0, ...point.toArray(), ...rim[(index + 1) % rim.length].toArray()))
-  for (const radius of [107, 215, 267]) {
-    if (radius !== 267) ring(new Vector3(939, 0, 0), radius, radius + 3, 5, brass, 64)
-    ring(new Vector3(939, 0, 0), radius - 1, radius, 2, glint, 64)
-  }
-  for (let index = 0; index < 32; index++) {
-    hull.frame.makeRotationX((index + 2) * turn / 32)
-    hull.box(gold, [936, 266, 0], [7, 15, 9])
-    if (index % 4 !== 0) continue
-    hull.box(brass, [938, 147, 0], [9, 244, 9])
-    hull.box(glint, [939, 147, 5], [2, 240, 1], true)
-    for (const radius of [108, 216]) hull.box(gold, [933, radius, 0], [5, 15, 15], false, [Math.PI / 4, 0, 0])
-  }
-  hull.frame.identity()
-  ring(new Vector3(941, 0, 0), 0, 28, 12, steel)
-  gear(new Vector3(932, 0, 0), 34, 18, 8, brass)
+  const orbs = Array.from({ length: orbCount }, (_, index) => ({ at: polar(orbRing.x, orbRing.radius, index * tau / orbCount).toArray() as Point, facing: [1, 0, 0] as Point, loose: true as const }))
   const model = hull.build()
-  const glazing = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(glass, 3))
-  model.add(new Mesh(glazing, new MeshBasicMaterial({ color: 0x8dc8ed, transparent: true, opacity: .13, depthWrite: false, side: DoubleSide })))
-  for (const center of lights) glow(model, fire, 104, center, .55)
-  return { model, colliders, rocks, orbs }
+  // Her furnace lights the cave from behind her, so its mouth reads as a mouth and she stands out against it.
+  glow(model, 0xff5a1c, 1150, [-150, 0, 0], .5)
+  return { model, colliders: [], rocks, orbs }
 }
+

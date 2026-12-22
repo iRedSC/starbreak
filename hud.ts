@@ -141,7 +141,7 @@ export function drawHud(pilot: Flight, battle: Combat, delta: number) {
   lifeShips(pilot)
   waveProgress(battle)
   boostCells(pilot)
-  element('speed').firstElementChild!.textContent = String(Math.round(speed))
+  element('speed').firstElementChild!.textContent = String(Math.round(speed + pilot.tow))
   element('speed').lastElementChild!.textContent = pilot.returning ? 'RETURNING' : pilot.drilling ? 'DRILL' : pilot.braking ? 'BRAKE' : pilot.drifting ? 'COAST' : ''
   const halfWidth = innerWidth / 2, halfHeight = innerHeight / 2
   pen.clearRect(0, 0, innerWidth, innerHeight)
@@ -172,7 +172,7 @@ export function drawHud(pilot: Flight, battle: Combat, delta: number) {
   pen.shadowBlur = 4
   // Bugs get an arrow at the screen's edge when out of view. A boss's joints do not, but both get lock brackets.
   const bugs = battle.enemies.length
-  const marks = [...battle.enemies, ...battle.parts]
+  const marks = battle.enemies
   for (const [index, enemy] of marks.entries()) {
     point.copy(enemy.position).project(camera)
     const across = point.x * halfWidth, down = -point.y * halfHeight

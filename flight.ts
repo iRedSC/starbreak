@@ -29,10 +29,13 @@ const rollRate = Math.PI * 2 * 4
 const rollBrake = 140
 /** Seconds for one boost cell to come back. */
 const refillTime = 2.4
+const limberRefill = .5
+/** A boost while `limber` is a snap to one side: seconds it lasts, and how fast sideways drift dies afterwards, as a rate a second. */
+const limberSurge = .36, limberGrip = 5
 export const drillReach = drillSpeed * drillDuration
 const invulnerableTime = 2
-const snareTime = 2.6
-const snaredSpeed = 38
+/** Seconds a web keeps you from boosting or drilling. */
+const snareTime = 5
 const jumpSpeed = 1500
 const origin = new Vector3(), up = new Vector3(0, 1, 0)
 const jumpHeading = stationBearing.clone().add(new Vector3(0, .5, 0)).normalize()
@@ -190,7 +193,7 @@ export class Flight {
   private life: LifeState
   private kits: Record<Upgrade, { model: Group, muzzles: Vector3[] }>
   private wreckAt: Vector3 | null = null
-  /** Seconds left webbed by a snare: slowed to a crawl and unable to boost. Drilling tears free. */
+  /** Seconds left webbed by a snare: you fly as fast as ever, but can neither boost nor drill. */
   private snared = 0
   private web: Mesh<IcosahedronGeometry, MeshBasicMaterial>
   denied = 0
@@ -202,6 +205,22 @@ export class Flight {
   private cells: 0 | 1 | 2 | 3 = 3
   private recharge = 0
   immune = 0
+  /** Set from outside: free to go any distance from the level's centre. */
+  unbound = false
+  /**
+   * Set from outside, where everything comes at you fast: a boost cuts a drill short instead of waiting for it, and is a
+   * snap from one side to the other. Cells come back at only `limberRefill` of the usual rate: there are rings for that.
+   */
+  limber = false
+  private dashed: Vector3 | null = null
+  /** Set from outside, somewhere tight: how far back from `from` along `way` the camera may sit, up to `most`, and still be in the clear. */
+  room: ((from: Vector3, way: Vector3, most: number) => number) | null = null
+  /** Drills started while `limber` since this was last asked. */
+  private bored = 0
+  /** Set from outside: how fast it is being swept along on top of its own flying, in m/s, for showing its real speed. */
+  tow = 0
+  /** Set from outside: how much faster than its own flying it is being swept along, 0 to about 1.5, for how fast it looks and feels. */
+  rush = 0
   drifting = false
   braking = false
   returning = false
@@ -291,11 +310,14 @@ export class Flight {
     return true
   }
 
-  /** A snare webs the ship: no damage, but it crawls and cannot boost until the web wears off or you drill out. */
+  /**
+   * A snare webs the ship: no damage and no slower, but it can neither boost nor drill until the web wears off. A drill
+   * is no way through: it stops dead in the web. Returns whether it caught you.
+   */
   snare() {
-    if (this.immune > 0 || this.drilling || !this.lives) return false
+    if (this.immune > 0 || !this.lives) return false
+    this.stall()
     this.snared = snareTime
-    this.velocity.multiplyScalar(.3)
     this.shake = .3
     this.sound.play('snared')
     return true
@@ -363,6 +385,8 @@ export class Flight {
   get muzzles(): readonly Vector3[] { return this.upgrade ? this.kits[this.upgrade].muzzles : cannons }
   get drilling() { return this.spin > 0 }
   get charges() { return this.cells }
+  /** Whether orb `index` (as `obstacles.relays` lists them) is lit and would slam. */
+  orbReady(index: number) { return this.rebounds.ready(index) }
   get boosting() { return this.surge > 0 }
   get speedFraction() { return Math.min(1, this.velocity.length() / this.top) }
 
@@ -393,18 +417,16 @@ export class Flight {
 
   drill(taps = 1) {
     for (let tap = 0; tap < taps; tap++) {
-      if (!this.spendBoost()) {
+      if (this.snared > 0 || !this.spendBoost()) {
         this.denied = .28
         return
       }
-      // Drilling tears straight out of a web.
-      this.snared = 0
-      if (!this.drilling) {
-        this.drillDirection.copy(this.forward)
-        this.ceiling = Math.max(this.ceiling, drillSpeed)
-        this.shake = Math.max(this.shake, .12)
-        this.punch = Math.max(this.punch, .6)
-      }
+      if (this.limber) this.bored++
+      // Always off the way you face, even mid-drill: after a bounce, this is how you turn it round. Speed from the bounce is kept.
+      this.drillDirection.copy(this.forward)
+      this.ceiling = Math.max(this.ceiling, drillSpeed)
+      this.shake = Math.max(this.shake, .12)
+      this.punch = Math.max(this.punch, .6)
       this.spin += drillDuration
       if (tap === 0) this.sound.play('drill')
     }
@@ -421,7 +443,7 @@ export class Flight {
     this.punch = Math.max(0, this.punch - delta * 3.2)
     if (!this.drilling) this.ceiling = Math.max(this.top, this.ceiling - overdriveBleed * delta)
     if (this.cells < 3) {
-      this.recharge += delta
+      this.recharge += delta * (this.limber ? limberRefill : 1)
       if (this.recharge >= refillTime) {
         this.cells = ([1, 2, 3, 3] as const)[this.cells]
         this.recharge = 0
@@ -454,7 +476,8 @@ export class Flight {
     this.yaw = damp(this.yaw, clamp(-yaw / delta * .093, -.32, .32), 12, delta)
     this.pitch = damp(this.pitch, clamp(-pitch / delta * .09 + vertical * .21, -.35, .35), 10, delta)
 
-    const boost = input.takeBoost(delta, this.drilling)
+    const boost = input.takeBoost(delta, this.drilling && !this.limber)
+    if (boost && this.drilling && this.cells) this.spin = 0
     wanted.clampLength(0, 1).applyQuaternion(this.rotation)
     const steering = wanted.lengthSq() > .01
     this.braking = !this.drilling && input.held('KeyF')
@@ -463,8 +486,11 @@ export class Flight {
     } else if (this.braking) {
       this.velocity.setLength(Math.max(0, this.velocity.length() - 255 * delta))
     } else if (boost && !this.snared && this.spendBoost()) {
+      // A snap to the side is all to the side.
+      if (this.limber && Math.hypot(boost.x, boost.y) > .1) boost.setZ(0)
       this.velocity.copy(boost).applyQuaternion(this.rotation).setLength(Math.max(this.top, this.velocity.length()))
-      this.surge = .24
+      this.surge = this.limber ? limberSurge : .24
+      if (this.limber) this.dashed = this.velocity.clone().normalize()
       this.sound.play('boost')
     } else {
       if (boost) this.denied = .28
@@ -478,11 +504,16 @@ export class Flight {
         this.velocity.addScaledVector(this.forward, -Math.min(available, delta * 68))
       }
       this.velocity.clampLength(0, Math.max(cruise, carry))
+      if (this.limber && !this.boosting && Math.abs(horizontal) + Math.abs(vertical) < .1) {
+        // It holds its line: let go, and it stops sliding.
+        const ahead = this.velocity.dot(this.forward)
+        this.velocity.addScaledVector(this.forward, -ahead).multiplyScalar(Math.exp(-limberGrip * delta)).addScaledVector(this.forward, ahead)
+      }
     }
     const home = arena.clone().sub(this.position)
-    this.returning = home.length() > this.range
+    this.returning = !this.unbound && home.length() > this.range
     if (this.returning) this.velocity.lerp(home.normalize().multiplyScalar(this.top), 1 - Math.exp(-delta * 9))
-    this.velocity.clampLength(0, this.snared ? snaredSpeed : this.ceiling)
+    this.velocity.clampLength(0, this.ceiling)
     if (this.velocity.lengthSq() < .01) this.velocity.setScalar(0)
     const speed = this.velocity.length()
     this.position.addScaledVector(this.velocity, delta)
@@ -514,6 +545,64 @@ export class Flight {
     this.drive = damp(this.drive, this.boosting || this.drilling ? 1 : this.braking ? 0 : thrust * .55, 9, delta)
     this.cameraLead.lerp(this.velocity, 1 - Math.exp(-delta * 5))
     this.sound.engine(this.speedFraction, this.boosting, this.drifting)
+  }
+
+  /** How many drills it has started since this was last asked. */
+  takeBores() {
+    const bored = this.bored
+    this.bored = 0
+    return bored
+  }
+
+  /** The way of a boost since this was last asked, in the world: handed over exactly once. */
+  takeDash() {
+    const way = this.dashed
+    this.dashed = null
+    return way
+  }
+
+  /** Every boost cell back at once, with a kick. */
+  refuel(sound: 'boost' | 'surge' = 'boost') {
+    this.cells = 3
+    this.recharge = 0
+    this.surge = .24
+    this.punch = Math.max(this.punch, 1.8)
+    this.sound.play(sound)
+  }
+
+  /** Mid-drill, glances off something it only caught the edge of: on it goes, still drilling, turned aside. `normal` points off it. */
+  skip(normal: Vector3) {
+    const into = this.drillDirection.dot(normal)
+    if (!this.drilling || into >= 0) return
+    // It always comes away at a good angle, however shallow it went in.
+    this.drillDirection.addScaledVector(normal, Math.max(.3, -into) - into).normalize()
+    this.velocity.copy(this.drillDirection).multiplyScalar(this.velocity.length())
+    this.shake = Math.max(this.shake, .16)
+    this.rebound = Math.max(this.rebound, .5)
+    this.sound.play('rebound')
+  }
+
+  /** Stops a drill dead: it met something it cannot go through. */
+  stall() { this.spin = 0 }
+
+  /** Put down at `at`, facing `facing` with its top toward `over`, going that way at `speed`. */
+  alight(at: Vector3, facing: Vector3, speed: number, over = up) {
+    this.spin = this.snared = 0
+    this.ceiling = this.top
+    this.position.copy(at)
+    this.velocity.copy(facing).multiplyScalar(speed)
+    this.rotation.setFromRotationMatrix(jumpLook.lookAt(origin, facing, over))
+    this.forward.copy(facing)
+    this.cameraLead.copy(this.velocity)
+  }
+
+  /** Mid-drill, turns the way it is flying toward the unit vector `toward`, by at most `most` radians. */
+  bend(toward: Vector3, most: number) {
+    if (!this.drilling) return
+    const off = this.drillDirection.angleTo(toward)
+    if (off < 1e-3) return
+    this.drillDirection.lerp(toward, Math.min(1, most / off)).normalize()
+    this.velocity.copy(this.drillDirection).multiplyScalar(this.velocity.length())
   }
 
   /** Autopilot for leaving a cleared level: swing toward the station, climbing clear of the landmark, and pile on speed. */
@@ -576,7 +665,8 @@ export class Flight {
     model.guard.visible = guarded
     // The web clings to the ship and frays as it wears off.
     this.web.visible = this.snared > 0
-    this.web.scale.setScalar(6.2 + .3 * Math.sin(time * 14))
+    // It pulls tight when you try to boost or drill against it.
+    this.web.scale.setScalar(6.2 + .3 * Math.sin(time * 14) - 9 * Math.max(0, this.denied - .1))
     this.web.material.opacity = Math.min(1, this.snared / .5) * .85
     this.web.rotation.y = time * .8
     if (guarded) model.guard.material.opacity = (.16 + Math.sin(time * 6) * .03) * Math.min(1, this.immune / .3)
@@ -589,7 +679,7 @@ export class Flight {
     this.cameraArm.set(this.cameraArm.x * .013 - this.yaw * 3, this.cameraArm.y * .009 + 3.71 + this.pitch * .8 + this.speedEffect * .8, 13.1 + this.speedEffect * 2.85).multiplyScalar(framing).applyQuaternion(camera.quaternion)
     const length = this.cameraArm.length()
     const direction = this.cameraArm.normalize()
-    const safe = this.obstacles.distance(position, direction, length + .5) - .5
+    const safe = Math.min(this.obstacles.distance(position, direction, length + .5) - .5, this.room?.(position, direction, length) ?? Infinity)
     this.armLength = Math.min(safe, delta ? this.armLength + delta * 31 : length)
     camera.position.copy(position).addScaledVector(direction, this.armLength)
     model.ship.visible = this.armLength > 4
@@ -598,7 +688,7 @@ export class Flight {
       camera.position.add(new Vector3().randomDirection().multiplyScalar(this.shake))
       this.shake *= Math.exp(-delta * 8)
     }
-    camera.fov = 64 + this.speedEffect * 12 + this.drive * 3 + this.punch * 6
+    camera.fov = 64 + this.speedEffect * 12 + this.drive * 3 + this.punch * 6 + this.rush * 13
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
   }

@@ -7,9 +7,9 @@ import type { Obstacles } from './orbit'
 import { drillSpeed, type Flight } from './flight'
 
 export type Species = keyof typeof swarm
-const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 4.3, lantern: 5, hornet: 3.6, dragonfly: 3.4, queen: 20, midge: 2.4, spitter: 3.4, jumper: 3.7, widow: 4.5, tarantula: 5.4, matriarch: 38, spiderling: 2.3 }
-/** Hits each bug takes. The queen is the boss; the matriarch's number is only her core, once her legs are off and her shutters open. */
-const durability: Record<Species, number> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5, hornet: 2, dragonfly: 2, queen: 210, midge: 1, spitter: 2, jumper: 2, widow: 4, tarantula: 7, matriarch: 55, spiderling: 1 }
+const size: Record<Species, number> = { wasp: 3.15, moth: 3.38, beetle: 3.8, fly: 5.4, weaver: 4.6, mantis: 4.3, lantern: 5, hornet: 3.6, dragonfly: 3.4, queen: 20, midge: 2.4, spitter: 3.4, jumper: 3.7, widow: 4.5, tarantula: 5.4, matriarch: 38, spiderling: 4.6 }
+/** Hits each bug takes. The queen is the boss; the matriarch's number is only her core, which only takes hits while her shutters are open. */
+const durability: Record<Species, number> = { wasp: 1, moth: 2, beetle: 3, fly: 5, weaver: 4, mantis: 3, lantern: 5, hornet: 2, dragonfly: 2, queen: 210, midge: 1, spitter: 2, jumper: 2, widow: 4, tarantula: 7, matriarch: 40, spiderling: 2 }
 /** Body radius in model units, before scaling. */
 const girth: Record<Species, number> = { wasp: 5.1, moth: 5.1, beetle: 4.2, fly: 4.6, weaver: 4.3, mantis: 4.2, lantern: 4.4, hornet: 5, dragonfly: 4.6, queen: 4.6, midge: 4.4, spitter: 4.4, jumper: 4.4, widow: 4.4, tarantula: 4.6, matriarch: 4.6, spiderling: 4.4 }
 /** Bugs that steal your ship with a tractor beam instead of shooting it, and the upgrade their rescued ship gives. */
@@ -36,7 +36,7 @@ const dartPace = 215
 const dartRange = 165
 const transitTime = .94
 /** How quickly each bug turns to face you, as a rate per second: higher snaps around faster. */
-const agility: Record<Species, number> = { wasp: 7, moth: 4.5, beetle: 3.5, fly: 2.6, weaver: 2.6, mantis: 5.5, lantern: 2.6, hornet: 6.5, dragonfly: 9, queen: 1.3, midge: 8, spitter: 6, jumper: 8, widow: 2.4, tarantula: 2, matriarch: 1.3, spiderling: 8 }
+const agility: Record<Species, number> = { wasp: 7, moth: 4.5, beetle: 3.5, fly: 2.6, weaver: 2.6, mantis: 5.5, lantern: 2.6, hornet: 6.5, dragonfly: 9, queen: 1.3, midge: 8, spitter: 6, jumper: 8, widow: 2.4, tarantula: 2, matriarch: 1.3, spiderling: 3.5 }
 const gaze = new Vector3(), origin = new Vector3(), upright = new Vector3(0, 1, 0)
 const look = new Matrix4(), wanted = new Quaternion()
 type Transit = { trail: typeof warpTrail, axis: Quaternion, offset: Vector3, landing: number }
@@ -50,12 +50,16 @@ const flight = {
   // The queen's drones are quick, so they can keep up with formations that change shape on the beat.
   midge: { enter: 175, hold: 235, dive: 185 },
   spitter: { enter: 150, hold: 148, dive: 172 },
-  // The matriarch's drones ride her legs, whose places move up to 173 a beat (424 a second), so they hold station
-  // fast enough to keep up (the formation pace is 1.3 times `hold`); their dives at you are no faster than the queen's.
-  spiderling: { enter: 175, hold: 340, dive: 185 },
+  // The matriarch's drones are heavy: they `glide`, leaning into and out of every move instead of snapping to it.
+  spiderling: { enter: 130, hold: 190, dive: 195 },
 } as const
 type Flier = keyof typeof flight
 const flies = (species: Species): species is Flier => species in flight
+/**
+ * Route-flying bugs with weight. `pull` is how strongly one closes on where it should be, and `settle` how quickly its
+ * velocity comes round, both as rates per second. One not listed goes straight to its place every frame.
+ */
+const glide: Partial<Record<Flier, { pull: number, settle: number }>> = { spiderling: { pull: 2.6, settle: 5.5 } }
 
 /**
  * Who decides when each bug attacks. A 'line' bug attacks on its own (bolts from the barrage, or a beam if
@@ -142,7 +146,7 @@ const gait = {
   widow: { rate: .14, hurry: .2, swing: 1.1, heave: .07, breath: .45, roll: .15 },
   tarantula: { rate: .18, hurry: .25, swing: 1, heave: .07, breath: .6, roll: .2 },
   matriarch: { rate: .35, hurry: .6, swing: .18, heave: .05, breath: .3, roll: .12 },
-  spiderling: { rate: .6, hurry: .5, swing: 1.3, heave: .04, breath: 2, roll: .5 },
+  spiderling: { rate: .24, hurry: .22, swing: .9, heave: .05, breath: .7, roll: .6 },
 } as const
 type Spider = keyof typeof gait
 const isSpider = (species: Species): species is Spider => species in gait
@@ -165,6 +169,9 @@ type Step =
 export class Routine {
   private step: Step
   private target = new Vector3()
+  /** Where it was meant to be last frame, and how it was moving: what a gliding bug eases from. */
+  private goalBefore: Vector3 | null = null
+  private carried = new Vector3()
 
   /** With `entry` it flies in along that path first; without, it starts in formation. A `spiral` bug corkscrews along its entry. */
   constructor(private course: Course, readonly slot: number, private species: Flier, entry: Track | null, private spiral: boolean) {
@@ -223,7 +230,15 @@ export class Routine {
       if (step.stage === 'diving') step.delay -= delta
       this.course.slot(this.slot, time, goal)
     }
-    velocity.copy(goal).sub(position).multiplyScalar(1 / delta).clampLength(0, this.pace)
+    const weight = glide[this.species]
+    if (weight) {
+      // Keep pace with the point it follows, plus a pull toward it, and come round to that smoothly.
+      this.carried.copy(velocity)
+      const drift = this.goalBefore ? velocity.subVectors(goal, this.goalBefore).multiplyScalar(1 / delta).clampLength(0, this.pace) : velocity.setScalar(0)
+      this.goalBefore = (this.goalBefore ?? new Vector3()).copy(goal)
+      drift.addScaledVector(this.target.subVectors(goal, position), weight.pull).clampLength(0, this.pace)
+      velocity.copy(this.carried.lerp(drift, 1 - Math.exp(-weight.settle * delta)))
+    } else velocity.copy(goal).sub(position).multiplyScalar(1 / delta).clampLength(0, this.pace)
     return committed ? null : goal
   }
 }
@@ -350,8 +365,14 @@ export class Raider {
   bumped = false
   /** Set from outside: its armour is shut, so hits spark off it and do nothing (a boss before her core is bared). */
   shielded = false
+  /** Set from outside: how far it is rolled over about the way it faces, in radians (a boss walking round her cave's mouth). */
+  roll = 0
+  /** Set from outside: only somewhere to aim, with nothing there to hit or fly into. */
+  intangible = false
   /** Set from outside: it does not move at all, not even out of rock (a boss sunk in her asteroid). */
   pinned = false
+  /** Set from outside, with `station`: how fast it may fly there. */
+  stationPace = 70
   private shedDelay = 0
   private transit: Transit | null = null
   private braced = false
@@ -463,6 +484,7 @@ export class Raider {
     // Turning onto a locked line is done with purpose: twice as fast.
     this.facing.slerp(wanted, 1 - Math.exp(-agility[this.species] * (this.heading ? 2 : 1) * elapsed))
     this.body.quaternion.copy(this.facing)
+    if (this.roll) this.body.rotateZ(this.roll)
     const bank = this.bank * (1 - .5 * charging)
     this.body.rotateX(this.pitch)
     // Legs swing loosely out of step with each other and clutch in for an attack; antennae twitch; the abdomen breathes and curls under.
@@ -630,10 +652,9 @@ export class Raider {
         rear = -.15 * charging
         break
       case 'spiderling':
-        // Skittering: a fast nervous jitter on top of its scuttle.
-        wobble = Math.sin(time * 23 + this.index * 3.1) * .06
-        // The wind-up key on its back turns steadily, as if it were running down.
-        for (const key of this.fins) key.rotation.y += elapsed * 4.2
+        // A slow easy sway, and the wind-up key on its back turning steadily, as if it were running down.
+        wobble = Math.sin(time * 1.1 + this.index * 3.1) * .08
+        for (const key of this.fins) key.rotation.y += elapsed * 1.6
         break
       default:
         species satisfies never
@@ -743,7 +764,8 @@ export class Raider {
     // `goal` is where this bug is trying to get to; null means it is committed to a straight line.
     let goal: Vector3 | null, pace: number
     if (this.station) {
-      velocity.copy(this.station).sub(position).multiplyScalar(2.2).clampLength(0, 70)
+      velocity.copy(this.station).sub(position).multiplyScalar(2.2).clampLength(0, this.stationPace)
+      this.near = false
       goal = null
       pace = 0
     } else if (this.run) {
@@ -902,7 +924,8 @@ export class Reinforcements {
       this.flock.seat(slot, enemy)
     } else enemy = new Raider(species, index, track.at(0, new Vector3()), side)
     // It streaks in from far off along the direction its path sets out in, so the streak runs straight into the line.
-    enemy.beamIn(time, track.heading(new Vector3()).negate())
+    // Where paths start out of sight inside the landmark, it just flies out.
+    if (!this.course.hidden) enemy.beamIn(time, track.heading(new Vector3()).negate())
     this.member++
     if (this.member === this.wings[this.wing].length) {
       this.member = 0

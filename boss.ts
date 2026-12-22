@@ -28,30 +28,34 @@ export type Kit = {
   effects: Wreckage
   /** A new drone bursts out at `at` and flies to a free place in the dance. Returns whether there was room for it. */
   hatch: (at: THREE.Vector3) => boolean
+  /** You shot down something small of hers: it scores, and it carries your chain on. */
+  downed: () => void
+  /** A piece of her came off because of you: it scores, and it carries your chain on. */
+  tore: () => void
+  /** How far a slam would reach right now: the longer your chain, the wider. */
+  blast: () => number
+  /** Every drone goes, and no more come. */
+  disband: () => void
+  /** How thick the haze is, as a share of what the level has. */
+  haze: (share: number) => void
+  /** Everything goes white for a moment. */
+  whiteout: () => void
+  /** She is dead. */
+  finish: () => void
+  /** One of her own drones was in the way of something of hers, and bursts. It counts as your kill: you led it there. */
+  crush: (drone: Raider) => void
 }
 
+/** How far from a slammed orb's centre its blast does damage. The damage stays local, so you still have to fly to the fight. The shock ring grows to exactly this. */
+const blastReach = 220
+/** How much wider each link of a chain makes the next blast, and the widest it gets. */
+const blastStep = .16, blastMost = 1.8
+export const blastAt = (chain: number) => blastReach * Math.min(blastMost, 1 + blastStep * chain)
 /** What a slam does around an orb: bugs inside `hurt` take a hit, and shots inside `clear` are erased. */
 export type Shock = { center: THREE.Vector3, hurt: number, clear: number }
 
-/**
- * A piece of a boss that every weapon can hit but that is not a bug: a clockwork spider's joint.
- * The fight treats it exactly like a bug for aiming, shots, the laser, drills and slams.
- */
-export interface Part {
-  readonly position: THREE.Vector3
-  /** How close a shot must pass to hit it. */
-  readonly radius: number
-  /** Hits left; 0 once it has broken. */
-  readonly health: number
-  /** Shut away for now: hits clink off it, it cannot be locked onto, and slams pass it by. */
-  readonly armoured: boolean
-  /** Score for breaking it, before the chain multiplier. */
-  readonly worth: number
-  /** `damage` hits land on it at `at`, and it shows them. Returns whether it broke (and shows that too). */
-  strike(damage: number, at: THREE.Vector3): boolean
-}
-/** Anything a weapon can hit. */
-export type Target = Raider | Part
+/** One pull of the trigger: how many shots leave at once, how big each is, how many hits it is worth, and whether it goes on through what it kills. */
+export type Volley = { fan: number, size: number, damage: number, pierce: boolean }
 
 /** What every boss offers the fight around her, whoever she is. */
 export interface Conductor {
@@ -59,8 +63,6 @@ export interface Conductor {
   readonly raider: Raider
   /** Her health, from 1 to 0. */
   readonly vigor: number
-  /** Her pieces that can be hit right now, besides her body. */
-  readonly parts: readonly Part[]
   /** How hard her swarm presses in on you, and how often it dives, each 0 to 1. */
   readonly press: number
   readonly dives: number
@@ -69,8 +71,15 @@ export interface Conductor {
   update(time: number, beat: number, enemies: readonly Raider[], pilot: Flight): void
   /** The nearest thing of hers a shot along `path` would burst within `reach`, burst on the spot. Returns how far along it was, or null. */
   shootDown(path: THREE.Ray, reach: number, pad: number): number | null
-  /** A slam went off: whatever of hers it reaches is torn apart, visibly. */
+  /** Whether your guns are hers to fly right now, because ordinary shots would be left behind: then every volley goes to `fire`. */
+  readonly gunnery: boolean
+  fire(volley: Volley, pilot: Flight): void
+  /** How far along `path`, within `reach`, a shot meets armour of hers that turns it aside, or null. */
+  deflect(path: THREE.Ray, reach: number): number | null
+  /** A slam went off: whatever of hers it reaches feels it, visibly. */
   shock(shock: Shock): void
+  /** She goes quietly: no blast, no roar. */
+  readonly quiet: boolean
   /** She has fallen: everything of hers still out there goes with her, visibly. */
   fall(): void
   /** After she falls: plays out the rest of her death. Returns whether there is still more to show; the level waits for it. Once it returns false, she has cleaned up after herself. */
@@ -147,12 +156,13 @@ export class Boss implements Conductor {
   }
 
   get raider() { return this.queen }
-  /** She is all one body. */
-  readonly parts: readonly Part[] = []
   /** The weaker she gets, the harder her swarm presses in on you and the more often it dives. */
   get press() { return 1 - this.vigor }
   get dives() { return 1 - this.vigor }
   readonly hunting = false
+  readonly gunnery = false
+  fire() {}
+  readonly quiet = false
   /** Her health, from 1 to 0. */
   get vigor() { return this.queen.vigor }
 
@@ -277,6 +287,8 @@ export class Boss implements Conductor {
   shootDown() { return null }
   /** A slam's clearing of her pods and drones' bolts is done by the fight itself. */
   shock() {}
+  /** Nothing of hers turns shots aside. */
+  deflect() { return null }
   /** Her pods and bolts are cleared by the fight itself. */
   fall() { this.dispose() }
   /** Her death is the one burst the fight already sets off. */

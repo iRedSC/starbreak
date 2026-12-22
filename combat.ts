@@ -12,7 +12,7 @@ import { Pickups } from './pickups'
 import { Tractor } from './tractor'
 import { Captives } from './captives'
 import { Lunges } from './lunge'
-import { Boss, type Conductor, type Kit, type Part, type Target } from './boss'
+import { blastAt, Boss, type Conductor, type Kit } from './boss'
 import { Matriarch } from './matriarch'
 import { Rockets } from './rockets'
 import { hauler } from './orbit'
@@ -35,19 +35,15 @@ const bosses: Record<BossKind, { title: string, species: Species, drone: Flier, 
 }
 /**
  * Where a boss fight stands. A level without one stays `none`; a fight only ever moves on to `fallen`.
- * A fallen boss's `remains` play out the rest of her death, and are null once they have.
+ * A fallen boss is `dying` until the rest of her death has played out; what is left of her stays until the level goes.
  */
 type Reign =
   | { stage: 'none' }
   | { stage: 'fighting', conductor: Conductor }
-  | { stage: 'fallen', remains: Conductor | null }
-/** What landed a blow on a boss's part: it decides the hitch and whether a break gives a boost back. */
-type Blow = 'shot' | 'drill' | 'slam'
+  | { stage: 'fallen', conductor: Conductor | null, dying: boolean }
 /** The most bugs alive at once when a level does not say. */
 const usualCrowd = 16
 
-/** Bugs this close to a slammed orb take a hit: the damage stays local, so you still have to fly to the fight. The shock ring grows to exactly this. */
-const slamReach = 220
 /** Seconds every bug is stunned by a slam, wherever it is. */
 const slamStun = 2
 /**
@@ -86,10 +82,8 @@ const fanStep = .1
 const rescues = { A: 'rescueA', B: 'rescueB', C: 'rescueC' } as const
 /** Hits a drill does to a boss, which it cannot kill outright. */
 const drillOnBoss = 4
-/** Hits a drill does to a boss's part, such as a joint: enough to nearly break an ankle on its own. */
-const drillOnPart = 5
-/** A slam's shock runs through metal: a boss's parts this much further out than the bugs it reaches are rattled for this many hits. */
-const slamOnPart = { reach: 280, damage: 4 }
+/** Score for tearing a piece off a boss, such as a spider's leg, before the chain multiplier. */
+const pieceWorth = 1500
 /**
  * The laser has to dwell. It lands its first hit only after this long on one bug, then each further
  * hit on that same bug comes sooner, down to a floor. Sweeping it across a swarm does nothing;
@@ -113,7 +107,7 @@ for (const [color, width, opacity] of [[0xffffff, .5, 1], [0x6ff3ff, 1.5, .5], [
   beam.scale.set(width, width, 1)
   lance.add(beam)
 }
-type Shot = { mesh: THREE.Group, path: THREE.Ray, limit: number, traveled: number, gun: Gun, spent: Set<Target> }
+type Shot = { mesh: THREE.Group, path: THREE.Ray, limit: number, traveled: number, gun: Gun, spent: Set<Raider> }
 
 export class Combat {
   enemies: Raider[]
@@ -132,8 +126,6 @@ export class Combat {
   beat = 0
   /** What the boss's health bar calls her, or null on a level without one. */
   bossTitle: string | null = null
-  /** The boss's pieces that can be hit and locked onto right now, besides her body. */
-  get parts() { return this.boss?.parts ?? [] }
   /** The boss's health from 1 to 0, or null on a level without one. */
   get bossVigor() {
     const { reign } = this
@@ -147,11 +139,13 @@ export class Combat {
   private finale = 0
   /** The level ends once the last kill has played out and any freed ship has made it back to you. */
   get cleared() {
-    const dying = this.reign.stage === 'fallen' && this.reign.remains !== null
+    const dying = this.reign.stage === 'fallen' && this.reign.dying
     return this.finale >= .68 && !dying && !Object.values(rescues).some(kind => this.pickups.has(kind))
   }
   get time() { return this.elapsed }
   bestChain = 0
+  /** 1 when the screen should go white this frame. Whoever draws the screen takes it back to 0. */
+  flash = 0
   private effects = new Wreckage()
   private pickups = new Pickups()
   private shots: Shot[] = []
@@ -167,7 +161,7 @@ export class Combat {
   private lance = lance.clone()
   private scorch = glow(this.group, 0x9ff6ff, 15, [0, 0, 0])
   /** The bug the laser is dwelling on, how long since its last hit there, and how long the next hit takes. */
-  private laserTarget: Target | null = null
+  private laserTarget: Raider | null = null
   private laserCharge = 0
   private laserNeed = laserFirst
   private laserHum = 0
@@ -176,8 +170,8 @@ export class Combat {
   private chainTime = 0
   private elapsed = 0
   private cannon = 0
-  locked: Target | null = null
-  drillTarget: Target | null = null
+  locked: Raider | null = null
+  drillTarget: Raider | null = null
   combo = 0
   hit = 0
   kill = 0
@@ -196,6 +190,7 @@ export class Combat {
       const raider = new Raider(species, this.enemies.length, new Vector3(...level.boss.anchor).applyMatrix4(hauler), 1)
       this.enemies.push(raider)
       let hatched = 0
+      const thickness = this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.density : 0
       const kit: Kit = {
         group: this.group, anchor: level.boss.anchor, beatLength: 60 / (level.tempo?.bpm ?? 120),
         obstacles, sound, barrage: this.barrage, rockets: this.rockets, snares: this.snares, effects: this.effects,
@@ -210,6 +205,25 @@ export class Combat {
           this.group.add(young.body)
           return true
         },
+        downed: () => {
+          this.hit = this.kill = 1
+          this.combo = this.chainTime > 0 ? Math.min(8, this.combo + 1) : 1
+          this.bestChain = Math.max(this.bestChain, this.combo)
+          this.chainTime = 3.2
+          this.score += 100 * this.combo
+        },
+        tore: () => this.tore(),
+        blast: () => blastAt(this.chain),
+        disband: () => {
+          this.reinforcements.stop()
+          this.purge = this.enemies.filter(enemy => !enemy.tough)
+          this.rockets.clear(raider.position, Infinity)
+          this.barrage.clear(raider.position, Infinity)
+        },
+        haze: share => { if (this.scene.fog instanceof THREE.FogExp2) this.scene.fog.density = thickness * share },
+        whiteout: () => { this.flash = 1 },
+        finish: () => this.fell(raider),
+        crush: drone => { if (drone.health && !drone.tough) this.destroy(drone, 'laser') },
       }
       this.reign = { stage: 'fighting', conductor: conduct(raider, kit) }
     }
@@ -230,7 +244,7 @@ export class Combat {
     this.snares.dispose()
     this.lunges.dispose()
     this.boss?.dispose()
-    if (this.reign.stage === 'fallen') this.reign.remains?.dispose()
+    if (this.reign.stage === 'fallen') this.reign.conductor?.dispose()
     this.rockets.dispose()
     this.captives.dispose()
     for (const enemy of this.enemies) enemy.dispose()
@@ -241,13 +255,7 @@ export class Combat {
     for (const enemy of this.enemies) enemy.idle(time, this.pilot.position)
   }
 
-  /** Everything a weapon can hit right now: every bug, and any parts of the boss's. */
-  private get targets(): readonly Target[] {
-    const parts = this.boss?.parts
-    return parts?.length ? [...this.enemies, ...parts] : this.enemies
-  }
-
-  private visible(enemy: Target) {
+  private visible(enemy: Raider) {
     const offset = enemy.position.clone().sub(this.pilot.position)
     const distance = offset.length()
     return this.obstacles.distance(this.pilot.position, offset.normalize(), distance) >= distance - 2
@@ -255,10 +263,10 @@ export class Combat {
 
   private selectTrack() {
     const { forward, camera } = this.pilot
-    let best = Infinity, chosen: Target | null = null
-    for (const enemy of this.targets) {
+    let best = Infinity, chosen: Raider | null = null
+    for (const enemy of this.enemies) {
       // Nothing to lock onto behind armour.
-      if (!(enemy instanceof Raider) && enemy.armoured) continue
+      if (enemy.shielded) continue
       const direction = enemy.position.clone().sub(camera.position)
       const range = direction.length()
       const angle = direction.angleTo(forward)
@@ -275,6 +283,7 @@ export class Combat {
     const { camera, forward, model, muzzles, rotation } = this.pilot
     this.shotDelay = (.255 - this.pilot.speedFraction * .063) / gun.rate
     this.sound.play(gun.size > 1 ? 'heavy' : 'shoot')
+    if (this.boss?.gunnery) return this.boss.fire(gun, this.pilot)
     const aim = camera.position.clone().addScaledVector(forward, this.obstacles.distance(camera.position, forward, 240))
     const up = new Vector3(0, 1, 0).applyQuaternion(rotation)
     // Each volley takes the next `fan` muzzles in the order the ship lists them, left to right: with as many
@@ -297,12 +306,11 @@ export class Combat {
   }
 
   /** The nearest target a ray touches within `reach`, and how far along the ray that is. */
-  private firstHit(path: THREE.Ray, reach: number, pad = 0, skip?: ReadonlySet<Target>) {
-    let target: Target | undefined
-    for (const enemy of this.targets) {
-      if (skip?.has(enemy)) continue
-      // A bug's shape is rounder than its radius; a part's radius is its true size.
-      this.hitbox.set(enemy.position, (enemy instanceof Raider ? enemy.radius * .83 : enemy.radius) + pad)
+  private firstHit(path: THREE.Ray, reach: number, pad = 0, skip?: ReadonlySet<Raider>) {
+    let target: Raider | undefined
+    for (const enemy of this.enemies) {
+      if (skip?.has(enemy) || enemy.intangible) continue
+      this.hitbox.set(enemy.position, enemy.radius * .83 + pad)
       const inside = this.hitbox.containsPoint(path.origin)
       if (!inside && !path.intersectSphere(this.hitbox, this.contact)) continue
       const entry = inside ? 0 : path.origin.distanceTo(this.contact)
@@ -314,9 +322,8 @@ export class Combat {
   }
 
   /** `damage` hits on a target at `at`, with everything that should happen when they land. Returns whether it died or broke. */
-  private strike(target: Target, at: THREE.Vector3, damage = 1, blow: Blow = 'shot') {
-    if (target instanceof Raider ? target.shielded : target.armoured) return this.clink(at)
-    if (!(target instanceof Raider)) return this.strikePart(target, at, damage, blow)
+  private strike(target: Raider, at: THREE.Vector3, damage = 1) {
+    if (target.shielded) return this.clink(at)
     this.hit = 1
     for (let hit = 0; hit < damage; hit++) {
       if (target.strike()) {
@@ -330,7 +337,6 @@ export class Combat {
     return false
   }
 
-  /** Hits on a boss's part. It shows them itself; breaking one scores like a kill and chains. */
   /** A hit on shut armour: a dull clink and a few pale sparks, and no hit marker, so it never reads as damage. */
   private clink(at: THREE.Vector3) {
     this.sound.play('tally')
@@ -338,22 +344,14 @@ export class Combat {
     return false
   }
 
-  private strikePart(part: Part, at: THREE.Vector3, damage: number, blow: Blow) {
-    this.hit = 1
-    if (!part.strike(damage, at)) return false
-    this.kill = 1
-    this.pauseFrame = Math.max(this.pauseFrame, blow === 'drill' ? .095 : .06)
-    this.pilot.impact(blow === 'drill' ? 1.4 : .8)
-    // Breaking something with a drill gives a boost back; a slam has already refilled them all.
-    if (blow === 'drill') this.pilot.refund()
+  /** Tearing a piece off a boss scores like a very big kill, and chains. */
+  private tore() {
+    this.hit = this.kill = 1
+    this.pilot.impact(1.4)
     this.combo = this.chainTime > 0 ? Math.min(8, this.combo + 1) : 1
     this.bestChain = Math.max(this.bestChain, this.combo)
-    this.chainTime = 3.2
-    this.score += part.worth * this.combo
-    if (this.locked === part) this.locked = null
-    if (this.drillTarget === part) this.drillTarget = null
-    if (this.laserTarget === part) this.laserTarget = null
-    return true
+    this.chainTime = 5
+    this.score += pieceWorth * this.combo
   }
 
   /**
@@ -371,7 +369,8 @@ export class Combat {
     const source = model.ship.localToWorld(muzzles[0].clone())
     const aim = camera.position.clone().addScaledVector(forward, this.obstacles.distance(camera.position, forward, 240))
     const path = new THREE.Ray(source, aim.sub(source).normalize())
-    const open = this.obstacles.distance(source, path.direction, laserRange)
+    const clear = this.obstacles.distance(source, path.direction, laserRange)
+    const open = this.boss?.deflect(path, clear) ?? clear
     const { target = null, reach } = this.firstHit(path, open)
     // The beam bursts any seeker pod it crosses and carries on.
     while (this.shootDown(path, reach, 2) !== null) this.hit = 1
@@ -412,6 +411,14 @@ export class Combat {
       const struck = this.firstHit(path, Math.min(gun.speed * delta, limit - shot.traveled), (gun.size - 1) * 2.5, shot.spent)
       // A seeker pod in the way is shot down, and stops the shot unless it pierces.
       const pod = this.shootDown(path, struck.reach, gun.size)
+      // Armour in the way turns the shot aside.
+      const armour = this.boss?.deflect(path, pod ?? struck.reach) ?? null
+      if (armour !== null) {
+        this.clink(path.at(armour, mesh.position))
+        mesh.removeFromParent()
+        this.shots.splice(index, 1)
+        continue
+      }
       const distance = pod ?? struck.reach
       const target = pod === null ? struck.target : undefined
       shot.traveled += distance
@@ -440,21 +447,23 @@ export class Combat {
 
   /** The boss dies: everything of hers dies with her. */
   private fell(queen: Raider) {
-    this.hit = this.kill = 1
-    // A short hitch for weight. Longer ones read as the game hanging.
-    this.pauseFrame = Math.max(this.pauseFrame, .1)
-    this.pilot.impact(2.4)
-    this.sound.play('roar')
-    this.sound.play('slam')
+    const conductor = this.boss
     this.score += 5000
-    const facing = this.pilot.camera.quaternion
-    this.effects.explode(queen, facing, true)
-    this.effects.burst(queen.position, facing, 300)
+    if (!conductor?.quiet) {
+      this.hit = this.kill = 1
+      // A short hitch for weight. Longer ones read as the game hanging.
+      this.pauseFrame = Math.max(this.pauseFrame, .1)
+      this.pilot.impact(2.4)
+      this.sound.play('roar')
+      this.sound.play('slam')
+      const facing = this.pilot.camera.quaternion
+      this.effects.explode(queen, facing, true)
+      this.effects.burst(queen.position, facing, 300)
+    }
     queen.dispose()
     this.enemies.splice(this.enemies.indexOf(queen), 1)
-    const conductor = this.boss
     conductor?.fall()
-    this.reign = { stage: 'fallen', remains: conductor }
+    this.reign = { stage: 'fallen', conductor, dying: conductor !== null }
     this.snares.release(queen)
     this.reinforcements.stop()
     this.rockets.clear(queen.position, Infinity)
@@ -505,13 +514,19 @@ export class Combat {
     if (this.drillTarget === target) this.drillTarget = null
   }
 
+  /** The links in your chain while it lasts. */
+  private get chain() { return this.chainTime > 0 ? this.combo : 0 }
+
   private slam(center: THREE.Vector3) {
+    const reach = blastAt(this.chain)
+    // A slam keeps a chain alive long enough to use it.
+    this.chainTime = Math.max(this.chainTime, this.combo ? 4 : 0)
     this.pauseFrame = Math.max(this.pauseFrame, .14)
     // The ring sweeps out to exactly the damage radius, so what you see it pass through is what was hit.
-    this.effects.burst(center, this.pilot.camera.quaternion, slamReach)
+    this.effects.burst(center, this.pilot.camera.quaternion, reach)
     // Bugs first, so their sparks are never crowded out by a big barrage popping at once.
     for (const enemy of [...this.enemies]) {
-      if (enemy.position.distanceTo(center) > slamReach) continue
+      if (enemy.position.distanceTo(center) > reach) continue
       this.hit = 1
       if (enemy.strike()) this.destroy(enemy, 'drill')
       else {
@@ -519,18 +534,12 @@ export class Combat {
         this.effects.spray(enemy.position, 14, .8)
       }
     }
-    // A boss's parts in reach are rattled, the shock running out to each as a line of sparks.
-    for (const part of [...this.boss?.parts ?? []]) {
-      if (!part.health || part.armoured || part.position.distanceTo(center) > slamOnPart.reach + part.radius) continue
-      for (let step = 1; step <= 5; step++) this.effects.spray(this.contact.lerpVectors(center, part.position, step / 6), 3, .55)
-      this.strike(part, part.position.clone(), slamOnPart.damage, 'slam')
-    }
     // Every enemy bolt, rocket and web anywhere is erased, and every bug left is stunned, its attack dropped.
     for (const bolt of this.barrage.clear(center, Infinity)) this.effects.spray(bolt, 4, .7)
     this.rockets.clear(center, Infinity)
     // Silk in the air comes apart too, in a pale puff.
     for (const web of this.snares.clear(center, Infinity)) this.effects.spray(web, 10, .5)
-    this.boss?.shock({ center, hurt: slamReach, clear: Infinity })
+    this.boss?.shock({ center, hurt: reach, clear: Infinity })
     for (const enemy of this.enemies) {
       enemy.stun(this.elapsed, slamStun)
       if (!enemy.stunned) continue
@@ -561,43 +570,11 @@ export class Combat {
     } else pilot.glance(away.clone())
   }
 
-  /**
-   * Drilling into a boss's part, such as a joint: like drilling her, it does heavy damage and ricochets you
-   * away at slam speed, still drilling, with a shock ring where you hit.
-   */
-  private drillInto(part: Part) {
-    const { pilot } = this
-    if (!pilot.drilling || !part.health) return
-    const away = this.contact.subVectors(pilot.position, part.position)
-    const shell = part.radius + 2.3
-    if (away.length() >= shell) return
-    away.normalize()
-    pilot.position.copy(part.position).addScaledVector(away, shell)
-    if (this.elapsed < this.bossGuard) return
-    this.bossGuard = this.elapsed + .35
-    pilot.ricochet(away.clone())
-    // Armour throws you off with a clink and nothing more.
-    if (part.armoured) {
-      this.clink(pilot.position)
-      return
-    }
-    this.pauseFrame = Math.max(this.pauseFrame, .08)
-    this.effects.burst(pilot.position, pilot.camera.quaternion, 80)
-    this.strike(part, pilot.position.clone(), drillOnPart, 'drill')
-  }
-
-  private checkDrill(): Target | null {
+  private checkDrill(): Raider | null {
     const { position, forward, charges, drilling } = this.pilot
     if (!charges || drilling) return null
     const reach = this.obstacles.distance(position, forward, drillReach)
-    const bug = this.enemies.find(enemy => enemy.inDrillPath(position, forward, reach))
-    if (bug) return bug
-    // A part holds still enough to treat as fixed for the moment a drill takes.
-    return this.boss?.parts.find(part => {
-      const offset = this.contact.subVectors(part.position, position)
-      const along = THREE.MathUtils.clamp(offset.dot(forward), 0, reach)
-      return part.health > 0 && !part.armoured && offset.addScaledVector(forward, -along).length() < part.radius + 2.3
-    }) ?? null
+    return this.enemies.find(enemy => enemy.inDrillPath(position, forward, reach)) ?? null
   }
 
   update(input: Input, delta: number) {
@@ -629,12 +606,12 @@ export class Combat {
       const enemy = this.enemies[index]
       enemy.advance(this.elapsed, delta, this.pilot, this.obstacles)
       if (enemy.shedding(delta)) this.effects.spray(enemy.position, 3, .52)
+      if (enemy.intangible) continue
       if (enemy.tough) this.collide(enemy)
       else if (this.pilot.drilling && enemy.position.distanceTo(this.pilot.position) < enemy.drillRadius && this.visible(enemy)) {
         this.destroy(enemy, 'drill')
       } else if (enemy.diving && enemy.position.distanceTo(this.pilot.position) < enemy.drillRadius * .87) this.pilot.damage()
     }
-    for (const part of [...this.boss?.parts ?? []]) this.drillInto(part)
     this.advanceShots(delta)
     if (!this.enemies.length && this.reinforcements.exhausted) {
       this.finale += delta
@@ -649,7 +626,7 @@ export class Combat {
     // Stunned bugs are left out of every attack.
     this.boss?.update(this.elapsed, this.beat, this.enemies.filter(enemy => !enemy.stunned), this.pilot)
     const { reign } = this
-    if (reign.stage === 'fallen' && reign.remains && !reign.remains.aftermath(this.elapsed, this.pilot)) this.reign = { stage: 'fallen', remains: null }
+    if (reign.stage === 'fallen' && reign.dying && !reign.conductor?.aftermath(this.elapsed, this.pilot)) this.reign = { ...reign, dying: false }
     this.rockets.update(delta, this.pilot, this.obstacles)
     if (this.purge.length && (this.purgeDelay -= delta) <= 0) {
       this.purgeDelay = .07
@@ -666,8 +643,10 @@ export class Combat {
     this.shotDelay -= delta
     const firing = this.pilot.lives > 0 && !this.pilot.drilling && (input.fire || input.held('KeyJ'))
     const { upgrade } = this.pilot
-    this.beam(firing && upgrade === 'AA', delta)
-    if (firing && upgrade !== 'AA' && this.shotDelay <= 0) this.shoot(upgrade ? guns[upgrade] : plain)
+    // A beam cannot keep up where you are swept along; there it fires as a very quick gun instead.
+    const beaming = upgrade === 'AA' && !this.boss?.gunnery
+    this.beam(firing && beaming, delta)
+    if (firing && !beaming && this.shotDelay <= 0) this.shoot(!upgrade ? plain : upgrade === 'AA' ? { ...plain, rate: 1.7 } : guns[upgrade])
     this.pickups.update(this.pilot, this.obstacles, delta)
     this.effects.update(delta)
   }

@@ -4,8 +4,10 @@ export type SoundEvent =
   | 'kill'
   | 'hurt'
   | 'boost'
+  | 'surge'
   | 'rebound'
   | 'slam'
+  | 'plead'
   | 'lock'
   | 'pod'
   | 'roar'
@@ -375,6 +377,15 @@ export class Sound {
         burst(440, 2400, 0.29, 0.24, { attack: 0.065, resonance: 0.85 });
         burst(1350, 170, 0.39, 0.2, { delay: 0.09, attack: 0.05 });
         break;
+      case 'surge':
+        // An afterburner lighting: a crack, a deep push, the roar rushing up past you, and a long tail.
+        burst(5200, 800, 0.07, 0.34);
+        tone(48, 168, 0.62, 0.26, { attack: 0.02, sweep: 0.42, type: 'sine' });
+        tone(91 * pitch, 262, 0.55, 0.1, { attack: 0.05, sweep: 0.44, fm: 58 });
+        burst(240, 3900, 0.52, 0.46, { attack: 0.14, resonance: 0.8 });
+        burst(520, 1700, 0.68, 0.24, { delay: 0.04, attack: 0.12, resonance: 1.1, flutter: 29 });
+        burst(3000, 170, 0.95, 0.28, { delay: 0.3, attack: 0.08 });
+        break;
       case 'drill':
         burst(530, 2100, 0.61, 0.24, { attack: 0.23, flutter: 11, resonance: 1.1 });
         tone(59, 114, 0.59, 0.102, { attack: 0.14, fm: 46 });
@@ -433,6 +444,12 @@ export class Sound {
         tone(87, 34, 1.72, 0.186, { delay: 0.16, attack: 0.49, fm: 56 });
         burst(270, 1850, 1.42, 0.39, { attack: 0.61, resonance: 1.4, flutter: 13 });
         burst(2300, 105, 1.09, 0.31, { delay: 0.83, attack: 0.09 });
+        break;
+      case 'plead':
+        // A tired machine's moan, sinking, with a catch in it.
+        tone(311, 138, 1.9, 0.12, { attack: 0.3, type: 'sine', fm: 5 });
+        tone(207, 92, 2.1, 0.1, { delay: 0.22, attack: 0.4, type: 'sine' });
+        burst(620, 180, 1.8, 0.09, { attack: 0.5, resonance: 4, flutter: 5 });
         break;
       case 'wave':
         burst(320, 1410, 0.47, 0.16, { attack: 0.22, resonance: 1.6, flutter: 24 });

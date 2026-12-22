@@ -59,7 +59,7 @@ type Snare = { mesh: THREE.Object3D, velocity: THREE.Vector3, age: number, owner
 
 /**
  * Runs every weaver's wind-up and throw, and flies the snares. A snare does no damage: it webs your
- * ship to a crawl, which is what lets the weaver's tractor beam find you.
+ * ship so you can neither boost nor drill, which is what lets the weaver's tractor beam hold you.
  */
 export class Snares {
   private looms = new Map<Raider, Loom>()
@@ -171,7 +171,7 @@ export class Snares {
       if (!touching && !blocked && snare.age < snare.life) continue
       this.group.remove(mesh)
       this.snares.splice(index, 1)
-      // Drilling or the post-hit shield tears through a snare; otherwise it webs your ship.
+      // It webs your ship, drilling or not. Only the shield after a hit keeps it off.
       if (touching) pilot.snare()
     }
   }

@@ -19,9 +19,9 @@ export type Freighter = {
   /**
    * Orbs mounted on the landmark, in model space. `at` is the orb's centre, held clear of the surface by
    * its mount; `facing` is a unit vector pointing straight away from the surface it is mounted on, which
-   * is the side you fly in from and the way a slam throws you.
+   * is the side you fly in from and the way a slam throws you. A `loose` orb hangs free: a slam throws you wherever you steer.
    */
-  orbs?: { at: Point, facing: Point }[]
+  orbs?: { at: Point, facing: Point, loose?: true }[]
 }
 
 /** Everything solid about a landmark, in its own space. */

@@ -29,7 +29,7 @@ const tau = Math.PI * 2
 
 export class Obstacles {
   /** Orbs: where each one's centre is and which way it faces out from its mount, in world space. */
-  readonly relays: { center: THREE.Vector3, facing: THREE.Vector3 }[] = []
+  readonly relays: { center: THREE.Vector3, facing: THREE.Vector3, loose: boolean }[] = []
   private boxes: { inverse: THREE.Matrix4; rotation: THREE.Quaternion; bounds: THREE.Box3 }[] = []
   private rocks: THREE.Sphere[] = []
   private local = new Vector3()
@@ -388,8 +388,8 @@ const ringSheet = .0012
 const ringDensity = .03
 /**
  * Where the planet hangs when you are inside its ring, seen from the landmark looking out along its +X (out of the
- * nest's gate): `side` radians round toward the landmark's +Z and `up` radians above, so its edge crosses the gate.
- * `dip` tips the ring's band that far below the gate's middle. `shadow` is how far you sit from the axis of the
+ * nest's cave): `side` radians round toward the landmark's +Z and `up` radians above.
+ * `dip` tips the ring's band that far below the level. `shadow` is how far you sit from the axis of the
  * globe's shadow, in planet radii (below 1 is inside it), and `sunSide` (1 or -1) picks which side it passes.
  */
 const ringView = { side: .87, up: .17, dip: .07, shadow: 1.2, sunSide: -1 }
@@ -406,12 +406,12 @@ export function inRingFrame() {
   const out = new Vector3(1, 0, 0).applyMatrix4(turn), up = new Vector3(0, 1, 0).applyMatrix4(turn), aside = new Vector3(0, 0, 1).applyMatrix4(turn)
   const toward = out.clone().multiplyScalar(Math.cos(ringView.side) * Math.cos(ringView.up))
     .addScaledVector(aside, Math.sin(ringView.side) * Math.cos(ringView.up)).addScaledVector(up, Math.sin(ringView.up)).normalize()
-  // The ring's plane holds you, the planet's centre and the line out of the gate, dipped a little.
+  // The ring's plane holds you, the planet's centre and the line out of the cave, dipped a little.
   const z = toward.clone().negate()
   const band = out.clone().addScaledVector(up, -Math.tan(ringView.dip))
   band.addScaledVector(z, -band.dot(z)).normalize()
-  // The sun sits low behind the planet, in the ring's plane, with the globe's shadow passing just beside you on the
-  // gate's side: the band you see out of the gate dims where it runs into that shadow. The picture is turned so its
+  // The sun sits low behind the planet, in the ring's plane, with the globe's shadow passing just beside you on that
+  // side: the band you see from the cave dims where it runs into that shadow. The picture is turned so its
   // lit crescent faces that sun.
   const lean = Math.asin(ringView.shadow / ringLane)
   const crescent = Math.atan2(sunward.y, sunward.x) - (ringView.sunSide > 0 ? 0 : Math.PI)
@@ -773,7 +773,7 @@ function buildShips(level: Level, world: THREE.Group, sky: THREE.Group | null, o
   landmark.rocks = rocks
   for (const { center, radius } of rocks) obstacles.rock(new Vector3(...center).applyMatrix4(hauler), radius)
   // Orbs sit on the mounts the landmark was built with.
-  for (const { at, facing } of orbs) obstacles.relays.push({ center: new Vector3(...at).applyMatrix4(hauler), facing: new Vector3(...facing).transformDirection(hauler) })
+  for (const { at, facing, loose = false } of orbs) obstacles.relays.push({ loose, center: new Vector3(...at).applyMatrix4(hauler), facing: new Vector3(...facing).transformDirection(hauler) })
   for (const { center, size, spin, tilt } of colliders) {
     const frame = hauler.clone().multiply(new Matrix4().makeTranslation(...center))
     if (spin) frame.multiply(new Matrix4().makeRotationX(spin))
@@ -930,7 +930,7 @@ const ringChunks = 700
 const ringMotes = 5000
 /** Half the thickness of the sheet the chunks lie in, in world units: flat, like the ring itself. */
 const ringChunkDepth = 70
-/** Radians a second the ring's chunks turn about the fight, so they stream past the gate: about 30 a second at the nest's clearance. */
+/** Radians a second the ring's chunks turn about the fight, so they stream past: about 30 a second at the nest's clearance. */
 const ringDrift = .022
 const iceColors = [0xd9d2c4, 0xb8aa98, 0x9c8c80]
 

@@ -1027,7 +1027,7 @@ const jointShape = new THREE.IcosahedronGeometry(1, 0)
 type SpiderLeg = [knee: Point, ankle: Point, claw: Point]
 type SpiderFrame = [front: SpiderLeg, middleFront: SpiderLeg, middleRear: SpiderLeg, rear: SpiderLeg]
 
-function spiderLegs(root: THREE.Group, frame: SpiderFrame, width: number, shell: number, band: number, style: 'smooth' | 'hairy' | 'royal' | 'young' = 'smooth') {
+function spiderLegs(root: THREE.Group, frame: SpiderFrame, width: number, shell: number, band: number, style: 'smooth' | 'hairy' | 'royal' = 'smooth') {
   frame.forEach(([knee, ankle, claw], index) => {
     const hip: Point = [1, -.18, 1.57 - index * .61]
     const royal = style === 'royal'
@@ -1036,11 +1036,9 @@ function spiderLegs(root: THREE.Group, frame: SpiderFrame, width: number, shell:
       if (royal) spine(thigh, orchid, hip, knee, width * .72, width * .99)
     }, shin => {
       spine(shin, shell, knee, ankle, width * .87, width * .48)
-      spine(shin, style === 'young' ? band : royal ? silk : ink, ankle, claw, width * .58, .008)
-      if (style !== 'young') {
-        shin.geometry(jointShape, band, shellAt(width * 1.22, width * 1.22, width * 1.22, knee))
-        shin.geometry(jointShape, band, shellAt(width * .75, width * .75, width * .75, ankle))
-      }
+      spine(shin, royal ? silk : ink, ankle, claw, width * .58, .008)
+      shin.geometry(jointShape, band, shellAt(width * 1.22, width * 1.22, width * 1.22, knee))
+      shin.geometry(jointShape, band, shellAt(width * .75, width * .75, width * .75, ankle))
       if (style === 'hairy' || royal) {
         const count = royal ? 4 : 9
         for (let tooth = 0; tooth < count; tooth++) {
@@ -1054,14 +1052,14 @@ function spiderLegs(root: THREE.Group, frame: SpiderFrame, width: number, shell:
   })
 }
 
-function spiderHead(shell: number, light: number, eyes: [Point, number][], young = false) {
+function spiderHead(shell: number, light: number, eyes: [Point, number][]) {
   const head = new Hull()
-  head.geometry(young ? jointShape : shellShape, shell, shellAt(1.64, 1.22, 1.7, [0, 0, .91]))
+  head.geometry(shellShape, shell, shellAt(1.64, 1.22, 1.7, [0, 0, .91]))
   for (const [[across, height, depth], radius] of eyes) {
     for (const side of [-1, 1]) {
       const center: Point = [side * across, height, depth]
-      if (!young) head.geometry(shellShape, ink, shellAt(radius * 1.23, radius * 1.23, radius, center))
-      head.geometry(young ? jointShape : shellShape, light, shellAt(radius, radius, radius, [center[0], height, depth + radius * .32]), true)
+      head.geometry(shellShape, ink, shellAt(radius * 1.23, radius * 1.23, radius, center))
+      head.geometry(shellShape, light, shellAt(radius, radius, radius, [center[0], height, depth + radius * .32]), true)
       if (radius > .5) {
         head.geometry(shellShape, 0x141335, shellAt(.39, .46, .23, [center[0], height, depth + radius * 1.14]))
         head.geometry(jointShape, silk, shellAt(.16, .16, .12, [center[0] - .14, height + .2, depth + radius * 1.42]), true)
@@ -1201,7 +1199,31 @@ export const eggSac = (() => {
   return root
 })()
 
-const brass = 0xe5a447, bronze = 0x995126, gilt = 0xffda83, gunmetal = 0x292735
+const brass = 0x9c6a35, bronze = 0x74391d, gilt = 0xb98d4e, gunmetal = 0x2b2626
+
+/**
+ * Ages everything unlit in a model: rust blooms in patches, soot gathers, and here and there bare metal shows. Every
+ * face is tinted by where it is, so the same part always wears the same way.
+ */
+export function weathered<T extends THREE.Object3D>(root: T, scale: number): T {
+  const rusty = new Color(0x8a3d18), soot = new Color(0x15100e), color = new Color(), middle = new Vector3(), corner = new Vector3()
+  root.traverse(part => {
+    if (!(part instanceof THREE.Mesh) || !(part.material instanceof THREE.MeshLambertMaterial)) return
+    const spots = part.geometry.getAttribute('position'), colors = part.geometry.getAttribute('color')
+    for (let face = 0; face < spots.count; face += 3) {
+      middle.setScalar(0)
+      for (let index = 0; index < 3; index++) middle.add(corner.fromBufferAttribute(spots, face + index))
+      middle.divideScalar(3 * scale)
+      const bloom = Math.sin(middle.x * 1.7 + middle.z * .9) + Math.sin(middle.y * 2.3 - middle.x) + Math.sin(middle.z * 2.9 + middle.y * 1.3)
+      const speck = THREE.MathUtils.euclideanModulo(Math.sin(middle.x * 91.7 + middle.y * 47.3 + middle.z * 71.9) * 4375.85, 1)
+      color.fromBufferAttribute(colors, face)
+      color.lerp(rusty, THREE.MathUtils.clamp(.18 + .3 * bloom + .35 * (speck - .5), 0, .85))
+      color.lerp(soot, THREE.MathUtils.clamp(.12 - .22 * bloom + .3 * (speck - .6), 0, .7))
+      for (let index = 0; index < 3; index++) colors.setXYZ(face + index, color.r, color.g, color.b)
+    }
+  })
+  return root
+}
 
 function cog(part: Hull, center: Point, radius: number, teeth: number, phase = 0) {
   const [across, height, depth] = center
@@ -1227,8 +1249,49 @@ function furnace(parent: THREE.Group, center: Point, radius: number) {
   parent.add(core)
 }
 
+/** Where her opened mouth ends, out in front of her, and how wide it is there, in her own units. */
+export const mawLip = { depth: 6.7, radius: 2.65 }
+/** How many hoops of light line her throat. They are named 'hoop' and run from the lip inward. */
+const throatHoops = 6
+/**
+ * Her mouth thrown open: a flared collar of iron petals round a black throat, lit all the way down by hoops of blue.
+ * Hidden until she lets you in.
+ */
+function maw() {
+  const [across, height] = matriarchCore, petals = 12, flesh = new Hull(), root = new THREE.Group()
+  root.name = 'maw'
+  root.position.set(across, height, 0)
+  const rim = (turn: number, radius: number, depth: number): Point => [radius * Math.cos(turn), radius * Math.sin(turn), depth]
+  const quad = (color: number, a: Point, b: Point, c: Point, d: Point, luminous = false) =>
+    flesh.geometry(new THREE.BufferGeometry().setFromPoints([a, b, c, a, c, d].map(point => new Vector3(...point))), color, new Matrix4(), luminous)
+  for (let petal = 0; petal < petals; petal++) {
+    const from = petal * Math.PI * 2 / petals, to = from + Math.PI * 2 / petals, near = from + .06, far = to - .06, mid = (from + to) / 2
+    // The throat, black all the way down, then the collar flaring out of it.
+    quad(0x0a0708, rim(from, 1.68, 3.46), rim(to, 1.68, 3.46), rim(to, 1.9, 5.3), rim(from, 1.9, 5.3))
+    quad(petal % 2 ? bronze : gunmetal, rim(near, 1.88, 5.28), rim(far, 1.88, 5.28), rim(far, mawLip.radius, mawLip.depth), rim(near, mawLip.radius, mawLip.depth))
+    quad(gunmetal, rim(near, 2.1, 5.24), rim(far, 2.1, 5.24), rim(far, mawLip.radius + .16, mawLip.depth - .04), rim(near, mawLip.radius + .16, mawLip.depth - .04))
+    // A strip of blue down each petal, pointing in.
+    quad(0x9fdcff, rim(mid - .02, 1.95, 5.42), rim(mid + .02, 1.95, 5.42), rim(mid + .055, 2.5, 6.45), rim(mid - .055, 2.5, 6.45), true)
+    spine(flesh, brass, rim(mid, mawLip.radius - .05, mawLip.depth - .1), rim(mid, mawLip.radius + .1, mawLip.depth + .55), .15, .01)
+  }
+  flesh.geometry(new THREE.CircleGeometry(1.7, 24).toNonIndexed(), 0x000000, new Matrix4().makeTranslation(0, 0, 3.47), true)
+  root.add(flesh.build())
+  for (let index = 0; index < throatHoops; index++) {
+    // Each smaller than it need be, so the throat looks far deeper than there is room for.
+    const share = index / (throatHoops - 1), radius = 1.78 * .72 ** index * (1 - .1 * share), depth = 5.2 - 1.66 * Math.sqrt(share)
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(radius, .05 * (1 - .6 * share), 6, 32), new THREE.MeshBasicMaterial({ color: 0x9fdcff }))
+    hoop.name = 'hoop'
+    hoop.position.z = depth
+    root.add(hoop)
+  }
+  root.visible = false
+  return root
+}
+
 function matriarch() {
   const head = new Hull()
+  /** Her eyes, white here so whoever has hold of her can colour them. One went out long ago. */
+  const eyes = new Hull()
   head.geometry(shellShape, gunmetal, shellAt(4.93, 4.58, 3.65, [0, 0, -1.27]))
   head.cylinder(bronze, [0, 0, .1], 4.77, 2.1, false, 24, 5)
   head.cylinder(gunmetal, [0, 0, 1.23], 4.42, 1.32, false, 24, 4.7)
@@ -1251,12 +1314,43 @@ function matriarch() {
       matriarchEyes.push(eye)
       head.cylinder(brass, [across, height, depth - .55], radius * 1.11, 1.08, false, 12, radius * 1.27)
       head.cylinder(dark, eye, radius * .94, .17, false, 12)
-      head.geometry(shellShape, 0xff4512, shellAt(radius * .81, radius * .81, radius * .52, eye), true)
-      head.geometry(shellShape, 0xfff2ac, shellAt(radius * .29, radius * .56, radius * .2, [across, height, depth + radius * .42]), true)
+      if (side > 0 && offset === 2.21) {
+        head.geometry(shellShape, dark, shellAt(radius * .81, radius * .81, radius * .4, eye))
+        for (const crack of [.4, 2.1, 3.9]) spine(head, gunmetal, [across, height, depth + radius * .42], [across + radius * .8 * Math.cos(crack), height + radius * .8 * Math.sin(crack), depth + radius * .25], .05, .02)
+        continue
+      }
+      eyes.geometry(shellShape, 0xd8d8d8, shellAt(radius * .81, radius * .81, radius * .52, eye), true)
+      eyes.geometry(shellShape, 0xffffff, shellAt(radius * .29, radius * .56, radius * .2, [across, height, depth + radius * .42]), true)
     }
   }
+  // Smokestacks on her back, crooked, and pipes burst out of her sides.
+  const stacks: Point[] = []
+  for (const [across, tall, lean] of [[-1.15, 6.9, -.25], [.2, 7.4, .1], [1.35, 6.3, .4]]) {
+    const top: Point = [across + lean, tall, -1.9]
+    spine(head, bronze, [across, 3.6, -1.4], top, .52, .43)
+    for (const share of [.45, .8, 1]) {
+      const at = new Vector3(across, 3.6, -1.4).lerp(new Vector3(...top), share)
+      spine(head, share === 1 ? brass : gunmetal, [at.x, at.y - .12, at.z], [at.x, at.y + .12, at.z], .62, .6)
+    }
+    stacks.push(top)
+  }
+  for (const side of [-1, 1]) for (const [height, drop] of [[1.5, .9], [-1.1, -.7], [-2.6, -1.3]]) {
+    const elbow: Point = [side * 4.9, height + drop * .3, .2]
+    spine(head, gunmetal, [side * 3.9, height, .9], elbow, .3, .3)
+    spine(head, bronze, elbow, [side * 4.7, height + drop, -1.4], .3, .26)
+  }
   const root = head.build()
+  const lamps = eyes.build()
+  lamps.name = 'eyes'
+  root.add(lamps)
+  for (const top of stacks) {
+    const mouth = new THREE.Object3D()
+    mouth.name = 'stack'
+    mouth.position.set(...top)
+    root.add(mouth)
+  }
   furnace(root, matriarchCore, 1.32)
+  root.add(maw())
   for (const side of [-1, 1]) {
     const door = new Hull()
     door.frame.makeScale(side, 1, 1)
@@ -1346,67 +1440,56 @@ function clockJoint() {
       cage.box(bronze, [.89 * Math.cos(turn), .89 * Math.sin(turn), 0], [.2, .23, .26], false, [0, 0, turn])
     }
   }
+  cage.geometry(shellShape, gunmetal, shellAt(.7, .7, .7, [0, 0, 0]))
   const joint = cage.build()
-  furnace(joint, [0, 0, 0], .76)
   return joint
 }
 
-function hipCarrier() {
-  const ring = new Hull()
-  function arc(color: number, offset: number, inner: number, outer: number, start: number, sweep: number, steps: number, front: number, depth: number) {
-    const point = (radius: number, angle: number): Point => [offset + radius * Math.cos(angle), radius * Math.sin(angle), front]
-    for (let step = 0; step < steps; step++) {
-      const from = start + sweep * step / steps
-      const to = start + sweep * (step + 1) / steps
-      ring.face(color, [point(inner, from), point(outer, from), point(outer, to), point(inner, to)], depth)
-    }
-  }
-  const pitch = Math.PI / 4
-  for (let index = 0; index < 8; index++) {
-    ring.frame.makeRotationZ(index * pitch)
-    arc(steel, 0, 138, 146, -pitch / 2, pitch, 4, 10, 24)
-    arc(bronze, 0, 144, 212, -.156, .312, 2, 13, 28)
-    ring.face(index === 0 ? rust : brass, [[201, -25, 19], [234, -17, 19], [234, 17, 19], [201, 25, 19]], 33)
-    ring.box(gunmetal, [177, 0, 16], [47, 29, 9])
-    ring.cylinder(gilt, [177, 0, 22], 9, 6, false, 6)
-    ring.frame.makeRotationZ((index + .5) * pitch)
-    for (const side of [-1, 1]) {
-      arc(index === 0 ? rust : brass, 190, 45.5, 56, side * Math.PI / 2 - 1.1, 2.2, 5, 21, 36)
-      ring.cylinder(gunmetal, [190, side * 51, 22], 5, 6, false, 6)
-    }
-  }
-  return ring.build()
+export const clockworkLeg = {
+  thigh: weathered(drive(320, 30), 34),
+  shin: weathered(drive(300, 22), 30),
+  foot: weathered(drive(240, 14, true), 26),
+  /** Every joint: a caged ball a unit across from its middle, to be scaled. */
+  hinge: weathered(clockJoint(), .4),
 }
 
-export const clockworkLeg = {
-  carrier: hipCarrier(),
-  thigh: drive(320, 30),
-  shin: drive(300, 22),
-  foot: drive(240, 14, true),
-  joint: clockJoint(),
-}
+/** A rounder ball than the other bugs are built from: the spiderlings are polished, not chipped. */
+const polished = new THREE.IcosahedronGeometry(1, 3)
 
 function spiderling() {
-  const root = spiderHead(brass, 0xff7021, [[[.58, .18, 2.26], .55], [[1.22, .45, 1.77], .24]], true).build()
+  const head = new Hull()
+  head.geometry(polished, brass, shellAt(1.62, 1.25, 1.62, [0, 0, .95]))
+  head.geometry(polished, bronze, shellAt(1.3, .62, 1.2, [0, .72, .82]))
+  for (const [[across, height, depth], radius] of [[[.56, .2, 2.24], .5], [[1.18, .42, 1.78], .26], [[.36, .86, 1.98], .2]] as [Point, number][]) {
+    for (const side of [-1, 1]) {
+      head.geometry(polished, gunmetal, shellAt(radius * 1.22, radius * 1.22, radius, [side * across, height, depth]))
+      head.geometry(polished, 0xff7a24, shellAt(radius, radius, radius, [side * across, height, depth + radius * .34]), true)
+    }
+  }
+  const root = head.build()
   abdomen(root, [0, 0, -.31], part => {
-    part.cylinder(gunmetal, [0, .38, -1.47], 1.58, 2.63, false, 8, 1.31)
-    part.cylinder(brass, [0, .38, -1.87], 1.58, .56)
-    part.cylinder(bronze, [0, .38, -2.98], 1.32, .42, false, 8, .85)
+    part.geometry(polished, gunmetal, shellAt(1.78, 1.62, 2.05, [0, .42, -2.05]))
+    // Bands of brass round it, following its curve, and a furnace glow at its tip.
+    for (const [depth, color] of [[-1.15, brass], [-2.05, bronze], [-2.95, brass]] as const) {
+      const share = Math.sqrt(1 - ((depth + 2.05) / 2.05) ** 2)
+      part.geometry(new THREE.TorusGeometry(1, .09, 6, 28).toNonIndexed(), color, new Matrix4().makeScale(1.8 * share, 1.64 * share, 1.6).setPosition(0, .42, depth))
+    }
+    part.geometry(polished, 0xff7021, shellAt(.42, .4, .3, [0, .42, -4]), true)
   })
   const key = new Hull()
   key.box(gilt, [0, .46, 0], [.29, .96, .29])
-  const loop = new THREE.TorusGeometry(.39, .13, 3, 6).toNonIndexed()
+  const loop = new THREE.TorusGeometry(.39, .13, 6, 14).toNonIndexed()
   for (const side of [-1, 1]) key.geometry(loop, brass, new Matrix4().makeTranslation(side * .45, .99, 0))
   const fin = key.build()
   fin.name = 'fin'
-  fin.position.set(0, 1.56, -1.47)
+  fin.position.set(0, 1.86, -2.05)
   root.add(fin)
   spiderLegs(root, [
-    [[2.61, 1.28, 2.12], [3.55, .3, 2.67], [3.16, -.97, 3.08]],
-    [[3.12, .12, 1.12], [3.91, -.81, 1.43], [3.58, -1.77, 1.51]],
-    [[3.43, .86, -.41], [4.15, -.23, -.68], [3.93, -1.21, -1.39]],
-    [[2.64, 1.94, -1.49], [3.41, .71, -2.23], [3.23, -.35, -3.26]],
-  ], .29, bronze, gilt, 'young')
+    [[2.6, 1.7, 2.3], [3.9, .3, 3.1], [3.7, -1.5, 3.7]],
+    [[3.0, 1.5, 1.2], [4.5, -.1, 1.6], [4.4, -1.9, 1.8]],
+    [[3.0, 1.6, -.4], [4.5, 0, -.9], [4.3, -1.8, -1.5]],
+    [[2.5, 1.9, -1.5], [3.7, .5, -2.7], [3.5, -1.4, -3.9]],
+  ], .27, bronze, gilt)
   mouthParts(root, brass, pale, [.19, -1.58, 3.11], .36)
   return root
 }
@@ -1427,8 +1510,8 @@ export const swarm = {
   jumper: jumper(),
   widow: widow(),
   tarantula: tarantula(),
-  matriarch: matriarch(),
-  spiderling: spiderling(),
+  matriarch: weathered(matriarch(), 1.1),
+  spiderling: weathered(spiderling(), .8),
 }
 
 /** The ship a fly is carrying, and the one that flies back to you when the fly dies. */

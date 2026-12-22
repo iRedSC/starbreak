@@ -47,9 +47,13 @@ const lit = { color: new Color(0x14f4c5), emissive: new Color(0x00a08f), band: n
 const dark = { color: new Color(0x2a2522), emissive: new Color(0x1a0600), band: new Color(0x5a3626), beacon: new Color(0xff5a24) }
 
 /** Where an orb sits, and the unit direction pointing straight out from whatever it is mounted on. */
-export type Mount = { readonly center: Vector3, readonly facing: Vector3 }
+export type Mount = { readonly center: Vector3, readonly facing: Vector3, readonly loose: boolean }
 
 type Orb = {
+  /** Where it is. Whoever placed it may move this, and the orb goes with it. */
+  center: Vector3
+  /** Hanging free, with nothing behind it to be thrown into. */
+  loose: boolean
   facing: Vector3
   core: Mesh<IcosahedronGeometry, MeshLambertMaterial>
   /** The target rings on the outward face, outermost first. */
@@ -73,7 +77,7 @@ export class Rebounds extends Group {
 
   constructor(mounts: readonly Mount[]) {
     super()
-    this.orbs = mounts.map(({ center, facing }, index) => {
+    this.orbs = mounts.map(({ center, facing, loose }, index) => {
       const core = new Mesh(coreGeometry, new MeshLambertMaterial({ color: lit.color, emissive: lit.emissive, flatShading: true }))
       core.position.copy(center)
       const bands = targetRings.map(({ geometry, out }) => {
@@ -90,9 +94,12 @@ export class Rebounds extends Group {
       // Each orb starts its spin at a different angle so neighbours do not turn in lockstep.
       core.rotateZ(index * 1.3)
       this.add(core, beacon)
-      return { facing: facing.clone().normalize(), core, bands, beacon, charge: 1, knock: 0, pop: 0 }
+      return { center, loose, facing: facing.clone().normalize(), core, bands, beacon, charge: 1, knock: 0, pop: 0 }
     })
   }
+
+  /** Whether the orb at mount `index` is lit, so drilling into it slams. */
+  ready(index: number) { return this.orbs[index].charge >= 1 }
 
   private paint(orb: Orb, distance: number) {
     const ready = orb.charge >= 1
@@ -132,6 +139,8 @@ export class Rebounds extends Group {
     let contact: Contact | null = null
     for (const orb of this.orbs) {
       const { core } = orb
+      core.position.copy(orb.center)
+      orb.beacon.position.copy(orb.center)
       const wasReady = orb.charge >= 1
       orb.charge = Math.min(1, orb.charge + delta / relight)
       if (!wasReady && orb.charge >= 1) orb.pop = 1
@@ -151,7 +160,7 @@ export class Rebounds extends Group {
       velocity.normalize().reflect(this.normal).addScaledVector(steering, .76)
       // Always leave out the way the orb faces, so you are never thrown into what it is mounted on,
       // and never skim along the orb: always leave with some speed straight off it.
-      velocity.addScaledVector(orb.facing, Math.max(0, .52 - velocity.dot(orb.facing)))
+      if (!orb.loose) velocity.addScaledVector(orb.facing, Math.max(0, .52 - velocity.dot(orb.facing)))
       velocity.addScaledVector(this.normal, Math.max(0, .3 - velocity.dot(this.normal)))
       velocity.normalize()
       const slam = drilling && orb.charge >= 1
