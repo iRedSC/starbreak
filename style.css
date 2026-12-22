@@ -123,10 +123,11 @@ body[data-mode="cleared"] #speed, body[data-mode="jumping"] #speed { display: bl
 #overlay { display: grid; place-items: center; background: #03081885; backdrop-filter: blur(5px); z-index: 4; }
 main { background: #071125f5; border-top: 2px solid var(--ice); width: min(420px, 92vw); --inset: 30px; padding: var(--inset); box-shadow: 0 20px 85px #010719b0; max-height: 92dvh; overflow: auto; touch-action: pan-y; }
 h2 { transform: skew(-9deg); font-size: 27px; margin: 6px 0 20px; }
+#bindings { margin-top: 18px; }
 #bindings div { display: flex; align-items: center; justify-content: space-between; padding-block: 8px; border-top: 1px solid #a5d5f022; letter-spacing: .04em; }
 kbd { color: var(--ice); font: 600 14px 'Chakra Petch'; text-transform: none; }
 /* Always in view, however short the window: this is where a waiting ship shows. */
-.actions { display: flex; gap: 12px; position: sticky; bottom: 0; margin: 8px 0 calc(-1 * var(--inset)); padding: 14px 0 var(--inset); background: #071125; }
+.actions { display: flex; gap: 12px; position: sticky; bottom: calc(-1 * var(--inset)); margin: 8px 0 calc(-1 * var(--inset)); padding: 14px 0 var(--inset); background: #071125; }
 .actions button { flex: 1; }
 #resume, #resume[hidden]+button { background: var(--ice); color: #051125; }
 /* A newly picked ship is waiting: Restart takes over as the lit button, because that is what launches it. */
