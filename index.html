@@ -56,15 +56,17 @@
       <div id="result"></div>
       <div class="jump"><span>Level</span><div id="levels-menu" class="levels" role="group" aria-label="Jump to level"></div></div>
       <div class="jump"><span>Ship</span><div id="ships-menu" class="picker" role="group" aria-label="Choose a ship"></div></div>
+      <div class="jump view"><label for="distance">Camera</label><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#fighter-icon"/></svg><input id="distance" type="range" step="0.05" aria-label="Camera distance"><svg class="far" viewBox="0 0 24 24" aria-hidden="true"><use href="#fighter-icon"/></svg></div>
       <div class="jump"><span>Sound</span><button id="audio" aria-label="Mute" title="Mute (M)"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Z" fill="currentColor"/><path id="waves" d="M15 8q4 4 0 8m3-11q7 7 0 14"/><path id="cross" d="m16 9 6 6m0-6-6 6"/></svg></button></div>
       <div id="bindings">
         <div>Steer <kbd>Mouse / Arrows</kbd></div>
         <div>Strafe <kbd>W A S D</kbd></div>
+        <div>Roll <kbd>Q / E</kbd></div>
         <div>Forward <kbd>Hold Shift</kbd></div>
-        <div>Slow reverse <kbd>Q / Ctrl</kbd></div>
+        <div>Slow reverse <kbd>X</kbd></div>
         <div>Boost <kbd>Space / Double-tap direction</kbd></div>
         <div>Brake <kbd>Hold F</kbd></div>
-        <div>Spin drill <kbd>Right click / E</kbd></div>
+        <div>Spin drill <kbd>Right click / C</kbd></div>
         <div>Fire <kbd>Left click / J</kbd></div>
         <div>Track target <kbd>Hold R</kbd></div>
         <div>Pause <kbd>P / Esc</kbd></div>
@@ -74,8 +76,8 @@
   </div>
   <div id="touch">
     <div id="stick"><div></div></div>
-    <button data-key="KeyQ">REV</button><button data-key="ShiftLeft">FWD</button>
-    <button data-key="Space">Boost</button><button data-key="KeyE">Drill</button>
+    <button data-key="KeyX">REV</button><button data-key="ShiftLeft">FWD</button>
+    <button data-key="Space">Boost</button><button data-key="KeyC">Drill</button>
     <button data-key="KeyF">Brake</button><button data-key="KeyR">Lock</button><button data-key="KeyJ">Fire</button>
   </div>
   <script type="module" src="/main.ts"></script>

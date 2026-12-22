@@ -11,6 +11,7 @@ import { outfit, parseShip, shipIcon, shipName, ships, type Ship } from './ships
 import { bankStart, bonuses, tallyAt, type Row } from './tally'
 import { Sound } from './sound'
 import { Screen } from './screen'
+import { farthest, nearest, view } from './view'
 
 const canvas = element('world') as HTMLCanvasElement
 const screen = new Screen(canvas)
@@ -242,6 +243,18 @@ function toggleMute() {
 }
 
 element('audio').onclick = toggleMute
+
+const distance = element('distance') as HTMLInputElement
+distance.min = String(nearest)
+distance.max = String(farthest)
+distance.value = String(view.distance)
+// The game stands still behind the dialog, so each nudge redraws it: you see the distance you are choosing.
+distance.oninput = () => {
+  view.distance = distance.valueAsNumber
+  pilot.reframe()
+  draw()
+}
+
 element('pause').onclick = () => change('paused')
 element('resume').onclick = engage
 element('restart').onclick = restart
@@ -253,9 +266,8 @@ window.addEventListener('contextmenu', event => event.preventDefault())
 window.addEventListener('keydown', event => {
   if (event.altKey || event.metaKey) return
   const key = event.code
-  const reverse = key === 'ControlLeft' || key === 'ControlRight'
-  if (event.ctrlKey && !reverse) {
-    if (mode !== 'flying' || !['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyR', 'KeyJ', 'KeyE', 'Space'].includes(key)) return
+  if (event.ctrlKey) {
+    if (mode !== 'flying' || !['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyR', 'KeyJ', 'KeyQ', 'KeyE', 'KeyX', 'KeyC', 'Space'].includes(key)) return
     event.preventDefault()
   }
   if (event.repeat) return
@@ -275,7 +287,7 @@ window.addEventListener('keydown', event => {
     else change(key === 'KeyH' ? 'controls' : 'paused')
     return
   }
-  if (mode === 'ready' && (reverse || ['Space', 'Enter', 'ShiftLeft', 'ShiftRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyJ', 'KeyQ'].includes(key))) {
+  if (mode === 'ready' && (['Space', 'Enter', 'ShiftLeft', 'ShiftRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyJ', 'KeyQ', 'KeyE', 'KeyX'].includes(key))) {
     if (document.activeElement instanceof HTMLButtonElement) return
     engage()
   }
@@ -358,6 +370,11 @@ if (touch) {
   }
 }
 
+function draw() {
+  world.sky.position.copy(pilot.camera.position)
+  screen.draw(scene, pilot.camera, pilot.speedFraction + pilot.rush + (mode === 'jumping' ? jumpTime * 2.4 : fade * 2))
+}
+
 let previous = performance.now()
 let idle = 0
 function animate(now: number) {
@@ -407,8 +424,7 @@ function animate(now: number) {
   if (battle.flash) fade = battle.flash
   battle.flash = 0
   element('fade').style.opacity = String(fade)
-  world.sky.position.copy(pilot.camera.position)
-  screen.draw(scene, pilot.camera, pilot.speedFraction + pilot.rush + (mode === 'jumping' ? jumpTime * 2.4 : fade * 2))
+  draw()
   drawHud(pilot, battle, delta)
 }
 requestAnimationFrame(animate)

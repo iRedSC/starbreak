@@ -8,6 +8,7 @@ import { upgradeKit, type Upgrade } from './upgrades'
 import { arena, Obstacles, stationBearing } from './orbit'
 import { Sound } from './sound'
 import { Rebounds } from './rebounds'
+import { view } from './view'
 
 const { clamp, damp } = MathUtils
 /** Boost speed, and the fastest the ship goes without drilling or slamming, before a level's `pace`. */
@@ -25,6 +26,9 @@ const slamSpeed = 280
 const slamThrow = .55
 /** How fast surplus speed from a drill or slam bleeds back down to boost speed. */
 const overdriveBleed = 120
+/** Top speed rolling by hand, in radians a second, how quickly it gets there and stops, and how far the ship leans ahead of the roll. */
+const twistRate = 2.6, twistGrip = 9, twistLean = .4
+/** The drill's spin. */
 const rollRate = Math.PI * 2 * 4
 const rollBrake = 140
 /** Seconds for one boost cell to come back. */
@@ -123,7 +127,7 @@ export class Input {
   press(key: string, time = performance.now()) {
     if (this.keys.has(key)) return
     this.keys.add(key)
-    if (key === 'KeyE') this.tapDrill()
+    if (key === 'KeyC') this.tapDrill()
     if (key === 'Space') {
       const direction = this.movement()
       this.redirect = { direction: direction.lengthSq() > .01 ? direction : bursts.forward, remaining: .12 }
@@ -184,6 +188,9 @@ export class Flight {
   /** Boost speed and forward cruising speed in this level. */
   private readonly top: number
   private readonly cruise: number
+  /** How fast you are rolling by hand, clockwise, in radians a second. */
+  private twist = 0
+  /** How far round the drill has spun the ship. The view does not turn with it. */
   private roll = 0
   private rolling = 0
   private rollStop = 0
@@ -201,6 +208,7 @@ export class Flight {
   private speedEffect = 0
   private drive = 0
   private armLength = 13
+  private followed = 0
   private shake = 0
   private cells: 0 | 1 | 2 | 3 = 3
   private recharge = 0
@@ -454,7 +462,7 @@ export class Flight {
     const wanted = input.movement()
     const { x: horizontal, y: vertical } = wanted
     const thrust = -wanted.z
-    const reverse = !thrust && input.held('ControlLeft', 'ControlRight', 'KeyQ')
+    const reverse = !thrust && input.held('KeyX')
     this.pendingX += input.mouseX * .0027
     this.pendingY += input.mouseY * .0027
     input.mouseX = input.mouseY = 0
@@ -470,9 +478,10 @@ export class Flight {
       yaw += clamp(Math.atan2(aim.x, -aim.z) * turn, -4.6 * delta, 4.6 * delta)
       pitch -= Math.asin(clamp(aim.y, -1, 1)) * turn
     }
-    this.rotation.multiply(new Quaternion().setFromEuler(new Euler(-pitch, -yaw, 0, 'YXZ'))).normalize()
+    this.twist = damp(this.twist, (+input.held('KeyE') - +input.held('KeyQ')) * twistRate, twistGrip, delta)
+    this.rotation.multiply(new Quaternion().setFromEuler(new Euler(-pitch, -yaw, -this.twist * delta, 'YXZ'))).normalize()
     this.forward.set(0, 0, -1).applyQuaternion(this.rotation)
-    this.bank = damp(this.bank, clamp(-horizontal * .67 - yaw / delta * .19, -1, 1), 7.8, delta)
+    this.bank = damp(this.bank, clamp(-horizontal * .67 - yaw / delta * .19 - this.twist / twistRate * twistLean, -1, 1), 7.8, delta)
     this.yaw = damp(this.yaw, clamp(-yaw / delta * .093, -.32, .32), 12, delta)
     this.pitch = damp(this.pitch, clamp(-pitch / delta * .09 + vertical * .21, -.35, .35), 10, delta)
 
@@ -587,7 +596,7 @@ export class Flight {
 
   /** Put down at `at`, facing `facing` with its top toward `over`, going that way at `speed`. */
   alight(at: Vector3, facing: Vector3, speed: number, over = up) {
-    this.spin = this.snared = 0
+    this.spin = this.snared = this.twist = 0
     this.ceiling = this.top
     this.position.copy(at)
     this.velocity.copy(facing).multiplyScalar(speed)
@@ -649,7 +658,11 @@ export class Flight {
     }
   }
 
+  /** Puts the camera where it belongs at once, with time standing still. */
+  reframe() { this.follow(0, this.followed) }
+
   follow(delta: number, time: number) {
+    this.followed = time
     const { camera, position, rotation, model } = this
     const bob = Math.sin(time * 1.82) * .054
     this.spinDown(delta)
@@ -676,7 +689,7 @@ export class Flight {
     camera.rotateZ(this.bank * .106)
     const framing = Math.max(1, .85 / camera.aspect)
     this.cameraArm.copy(this.cameraLead).applyQuaternion(camera.quaternion.clone().invert())
-    this.cameraArm.set(this.cameraArm.x * .013 - this.yaw * 3, this.cameraArm.y * .009 + 3.71 + this.pitch * .8 + this.speedEffect * .8, 13.1 + this.speedEffect * 2.85).multiplyScalar(framing).applyQuaternion(camera.quaternion)
+    this.cameraArm.set(this.cameraArm.x * .013 - this.yaw * 3, this.cameraArm.y * .009 + 3.71 + this.pitch * .8 + this.speedEffect * .8, 13.1 + this.speedEffect * 2.85).multiplyScalar(framing * view.distance).applyQuaternion(camera.quaternion)
     const length = this.cameraArm.length()
     const direction = this.cameraArm.normalize()
     const safe = Math.min(this.obstacles.distance(position, direction, length + .5) - .5, this.room?.(position, direction, length) ?? Infinity)
@@ -684,7 +697,7 @@ export class Flight {
     camera.position.copy(position).addScaledVector(direction, this.armLength)
     model.ship.visible = this.armLength > 4
     for (const wake of this.wakes) wake.update(this, delta)
-    if (this.shake > .001) {
+    if (delta && this.shake > .001) {
       camera.position.add(new Vector3().randomDirection().multiplyScalar(this.shake))
       this.shake *= Math.exp(-delta * 8)
     }

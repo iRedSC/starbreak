@@ -51,6 +51,18 @@ button:active { transform: scale(.95); }
 .picker svg { width: 28px; height: 35px; }
 .picker button[aria-current="true"] { background: #16455f; border-color: var(--ice); box-shadow: 0 0 0 1px var(--ice), 0 0 14px #66edff70; }
 .jump { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; padding-top: 14px; border-top: 1px solid #a5d5f022; letter-spacing: .16em; color: var(--ice); }
+/* Camera distance: a near ship at one end, a far one at the other. */
+.view { gap: 10px; }
+.view label { margin-right: auto; }
+.view svg { width: 26px; fill: currentColor; }
+.view .far { width: 12px; }
+#distance { width: 170px; height: 40px; margin: 0; accent-color: var(--ice); cursor: ew-resize; touch-action: none; }
+/* While you move it, the rest of the dialog clears away so you can see your ship. */
+#overlay, main { transition: background .15s, box-shadow .15s; }
+main > * { transition: opacity .15s; }
+#overlay:has(#distance:is(:active, :focus-visible)) { background: none; backdrop-filter: none; }
+#overlay:has(#distance:is(:active, :focus-visible)) main { background: none; border-color: transparent; box-shadow: none; scrollbar-color: transparent transparent; }
+#overlay:has(#distance:is(:active, :focus-visible)) main > :not(.view) { opacity: 0; }
 button svg, .reading svg { width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.7; fill: none; }
 #audio, #pause { width: 40px; padding: 0; }
 #cross, .muted #waves { display: none; }
@@ -121,7 +133,7 @@ body[data-mode="cleared"] .score strong { color: var(--amber); text-shadow: 0 0 
 #fade { position: fixed; inset: 0; background: #eafcff; opacity: 0; pointer-events: none; z-index: 5; }
 body[data-mode="cleared"] #speed, body[data-mode="jumping"] #speed { display: block; }
 #overlay { display: grid; place-items: center; background: #03081885; backdrop-filter: blur(5px); z-index: 4; }
-main { background: #071125f5; border-top: 2px solid var(--ice); width: min(420px, 92vw); --inset: 30px; padding: var(--inset); box-shadow: 0 20px 85px #010719b0; max-height: 92dvh; overflow: auto; touch-action: pan-y; }
+main { background: #071125f5; border-top: 2px solid var(--ice); width: min(420px, 92vw); --inset: 30px; padding: var(--inset); box-shadow: 0 20px 85px #010719b0; max-height: 92dvh; overflow: auto; scrollbar-color: #66edff80 transparent; touch-action: pan-y; }
 h2 { transform: skew(-9deg); font-size: 27px; margin: 6px 0 20px; }
 #bindings { margin-top: 18px; }
 #bindings div { display: flex; align-items: center; justify-content: space-between; padding-block: 8px; border-top: 1px solid #a5d5f022; letter-spacing: .04em; }
