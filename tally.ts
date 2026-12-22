@@ -1,25 +1,17 @@
+import { shipName } from './ships'
 import type { Upgrade } from './upgrades'
 
 export type Row = { label: string, detail: string, value: number }
 
-const upgradeBonus: Record<Upgrade, { detail: string, value: number }> = {
-  A: { detail: 'Rapid fire', value: 1500 },
-  B: { detail: 'Spread shot', value: 1500 },
-  C: { detail: 'Big bullets', value: 1500 },
-  AA: { detail: 'Laser', value: 4000 },
-  AB: { detail: 'Rapid spread', value: 4000 },
-  AC: { detail: 'Rapid heavy', value: 4000 },
-  BB: { detail: 'Wide spread', value: 4000 },
-  BC: { detail: 'Heavy spread', value: 4000 },
-  CC: { detail: 'Siege gun', value: 4000 },
-}
+/** One upgrade pays less than two. */
+const upgradeBonus = (upgrade: Upgrade) => upgrade.length === 1 ? 1500 : 4000
 
 /** What a cleared level pays out. Rows that cannot apply are left off rather than shown as zero. */
 export function bonuses(run: { lives: number, upgrade: Upgrade | null, time: number, par: number, bestChain: number }): Row[] {
   const spare = Math.max(0, Math.floor(run.par - run.time))
   const minutes = Math.floor(run.time / 60), seconds = Math.floor(run.time % 60)
   const rows: Row[] = [{ label: 'Lives', detail: `${run.lives} × 500`, value: run.lives * 500 }]
-  if (run.upgrade) rows.push({ label: 'Upgrade', ...upgradeBonus[run.upgrade] })
+  if (run.upgrade) rows.push({ label: 'Upgrade', detail: shipName(run.upgrade), value: upgradeBonus(run.upgrade) })
   rows.push({ label: 'Speed', detail: `${minutes}:${String(seconds).padStart(2, '0')}`, value: spare * 20 })
   rows.push({ label: 'Best chain', detail: `×${run.bestChain}`, value: run.bestChain * 200 })
   return rows

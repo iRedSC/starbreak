@@ -17,7 +17,8 @@ export type UpgradeKit = {
 const steel = 0x485360, dark = 0x171c2b, rust = 0xb32f13, ochre = 0xf69a1c, pale = 0x91a1a3
 const amber = 0xff8b17, cyan = 0x50edff, lime = 0xb8ff5a, pink = 0xff6fb1
 
-const kits = {
+/** How each upgrade's guns are built. The ship picker draws its icons from this too. */
+export const kits = {
   A:  { mounts: [4.4, -4.4], length: 4.7, caliber: 1, rapid: true, accent: amber },
   B:  { mounts: [3.5, 0, -3.5], length: 5, caliber: 1, rapid: false, accent: lime },
   C:  { mounts: [0], length: 5.9, caliber: 2.2, rapid: false, accent: pink },

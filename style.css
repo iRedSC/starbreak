@@ -40,13 +40,16 @@ nav { display: none; }
 button { color: inherit; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 17px; height: 40px; font: 700 13px 'Chakra Petch', sans-serif; letter-spacing: .09em; text-transform: uppercase; background: #091328a3; border: 1px solid #a7dbff57; border-radius: 4px; cursor: pointer; transition: background .15s, border-color .15s; }
 button:hover, button:focus-visible { border-color: var(--ice); background: #16455fbf; outline: none; }
 button:active { transform: scale(.95); }
-/* Level picker, for testing, in the pause dialog: one button per level, the current one lit. */
+/* Level picker, in the pause dialog: one button per level, the current one lit. */
 .levels { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .levels div { display: flex; gap: 4px; }
 .levels button { padding: 0; width: 40px; font-family: 'Orbitron', sans-serif; }
 .levels button[aria-current="true"] { background: var(--ice); color: #051125; border-color: var(--ice); }
-/* A level you have not reached yet. */
-.levels button:disabled { opacity: .28; cursor: default; pointer-events: none; }
+/* Ship picker, same dialog: two rows of five, the picked one lit. */
+.picker { display: grid; grid-template-columns: repeat(5, 40px); gap: 4px; }
+.picker button { padding: 0; height: 46px; }
+.picker svg { width: 28px; height: 35px; }
+.picker button[aria-current="true"] { background: #16455f; border-color: var(--ice); box-shadow: 0 0 0 1px var(--ice), 0 0 14px #66edff70; }
 .jump { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; padding-top: 14px; border-top: 1px solid #a5d5f022; letter-spacing: .16em; color: var(--ice); }
 button svg, .reading svg { width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.7; fill: none; }
 #audio, #pause { width: 40px; padding: 0; }
@@ -118,13 +121,18 @@ body[data-mode="cleared"] .score strong { color: var(--amber); text-shadow: 0 0 
 #fade { position: fixed; inset: 0; background: #eafcff; opacity: 0; pointer-events: none; z-index: 5; }
 body[data-mode="cleared"] #speed, body[data-mode="jumping"] #speed { display: block; }
 #overlay { display: grid; place-items: center; background: #03081885; backdrop-filter: blur(5px); z-index: 4; }
-main { background: #071125f5; border-top: 2px solid var(--ice); width: min(420px, 92vw); padding: 30px; box-shadow: 0 20px 85px #010719b0; max-height: 92dvh; overflow: auto; touch-action: pan-y; }
+main { background: #071125f5; border-top: 2px solid var(--ice); width: min(420px, 92vw); --inset: 30px; padding: var(--inset); box-shadow: 0 20px 85px #010719b0; max-height: 92dvh; overflow: auto; touch-action: pan-y; }
 h2 { transform: skew(-9deg); font-size: 27px; margin: 6px 0 20px; }
 #bindings div { display: flex; align-items: center; justify-content: space-between; padding-block: 8px; border-top: 1px solid #a5d5f022; letter-spacing: .04em; }
 kbd { color: var(--ice); font: 600 14px 'Chakra Petch'; text-transform: none; }
-.actions { display: flex; margin-top: 22px; gap: 12px; }
+/* Always in view, however short the window: this is where a waiting ship shows. */
+.actions { display: flex; gap: 12px; position: sticky; bottom: 0; margin: 8px 0 calc(-1 * var(--inset)); padding: 14px 0 var(--inset); background: #071125; }
 .actions button { flex: 1; }
 #resume, #resume[hidden]+button { background: var(--ice); color: #051125; }
+/* A newly picked ship is waiting: Restart takes over as the lit button, because that is what launches it. */
+#resume:not([hidden]):has(+ .waiting) { background: #091328a3; color: inherit; }
+#restart.waiting { background: var(--ice); color: #051125; animation: waiting .35s ease-out; }
+@keyframes waiting { 50% { transform: scale(1.07); box-shadow: 0 0 22px var(--ice); } }
 #resume:hover, #resume[hidden]+button:hover { background: white; }
 @media (max-width: 810px) {
   :root { --pad: 16px; }
@@ -148,7 +156,7 @@ kbd { color: var(--ice); font: 600 14px 'Chakra Petch'; text-transform: none; }
   .wave { margin-top: 8px; font-size: 10px; }
   #speed { font-size: 10px; bottom: 4vh; text-align: center; }
   #speed strong { display: block; }
-  main { padding: 20px; }
+  main { --inset: 20px; }
 }
 @media (pointer: coarse) {
   body[data-mode="flying"] #touch { display: flex; position: fixed; bottom: 15vh; right: 4vw; flex-wrap: wrap; justify-content: flex-end; width: 170px; gap: 8px; }

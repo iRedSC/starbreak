@@ -7,7 +7,7 @@ import { levels } from './levels'
 import type { LifeState } from './lives'
 import { buildLevel, hauler } from './orbit'
 import type { Level } from './levels'
-import { unlock, unlocked } from './progress'
+import { outfit, parseShip, shipIcon, shipName, ships, type Ship } from './ships'
 import { bankStart, bonuses, tallyAt, type Row } from './tally'
 import { Sound } from './sound'
 import { Screen } from './screen'
@@ -17,17 +17,22 @@ const screen = new Screen(canvas)
 const scene = new Scene()
 const sound = new Sound()
 const input = new Input()
-/** Adding ?level=2 to the address starts on that level, if you have unlocked it. */
-const requested = Number(new URLSearchParams(location.search).get('level')) - 1
-let stage = Number.isInteger(requested) && requested >= 0 && requested < unlocked(levels.length) ? requested : 0
+/** Adding ?level=2 to the address starts on that level, and ?ship=AA in that ship. */
+const address = new URLSearchParams(location.search)
+const requested = Number(address.get('level')) - 1
+let stage = Number.isInteger(requested) && requested >= 0 && requested < levels.length ? requested : 0
+/** The ship you have picked, and the one this run began in. They differ while a pick waits for the next launch. */
+let ship = parseShip(address.get('ship'))
+let flown = ship
 let world = buildLevel(scene, levels[stage])
-/** A ship for `level`, starting where that level says, with lives and upgrades carried over when given. */
+/** A ship for `level`, starting where that level says: the one carried over when `life` is given, otherwise the one picked. */
 function launch(level: Level, obstacles: typeof world.obstacles, life?: LifeState) {
+  if (!life) flown = ship
   const start = level.start && {
     at: new Vector3(...level.start.at).applyMatrix4(hauler),
     facing: new Vector3(...level.start.facing).transformDirection(hauler),
   }
-  return new Flight(scene, obstacles, sound, life, start, level.range, level.pace)
+  return new Flight(scene, obstacles, sound, life ?? outfit(ship), start, level.range, level.pace)
 }
 let pilot = launch(levels[stage], world.obstacles)
 let battle = new Combat(scene, pilot, world.obstacles, sound, levels[stage], world.solids)
@@ -97,7 +102,7 @@ function enter(index: number, score: number, life?: LifeState) {
   element('sector').textContent = level.sector
   element('place').textContent = level.name
   element('tally').hidden = true
-  markLevel()
+  markPicks()
   resize()
 }
 
@@ -115,20 +120,39 @@ const levelButtons = levels.map((level, index) => {
   return { button, index }
 })
 
-/** Lights the current level's button, locks the ones not reached yet, and keeps the address pointing at the current level so a reload stays on it. */
-function markLevel() {
-  const open = unlocked(levels.length)
+const shipButtons = ships.map(option => {
+  const button = element('ships-menu').appendChild(document.createElement('button'))
+  button.innerHTML = shipIcon(option)
+  button.title = shipName(option)
+  button.setAttribute('aria-label', shipName(option))
+  button.onclick = () => pickShip(option)
+  return { button, option }
+})
+
+/** Lights the current level and the picked ship, and keeps the address pointing at both so a reload stays on them. */
+function markPicks() {
   for (const { button, index } of levelButtons) {
     button.setAttribute('aria-current', String(index === stage))
-    button.disabled = index >= open
   }
-  history.replaceState(null, '', stage ? `?level=${stage + 1}` : location.pathname)
+  for (const { button, option } of shipButtons) button.setAttribute('aria-current', String(option === ship))
+  // A ship waiting for the next launch lights the button that launches it.
+  element('restart').classList.toggle('waiting', ship !== flown)
+  const query = new URLSearchParams()
+  if (stage) query.set('level', String(stage + 1))
+  if (ship !== 'plain') query.set('ship', ship)
+  history.replaceState(null, '', query.size ? `?${query}` : location.pathname)
 }
-markLevel()
+markPicks()
 
-/** Start any level you have reached, fresh, from any screen. A locked level does nothing. */
+/** Picks the ship for every launch from here on. Before the fight starts it swaps in at once; mid-fight your run is left alone. */
+function pickShip(option: Ship) {
+  ship = option
+  if (battle.time === 0) enter(stage, entryScore)
+  else markPicks()
+}
+
+/** Start any level fresh, in the picked ship, from any screen. */
 function pick(index: number) {
-  if (index >= unlocked(levels.length)) return
   enter(index, 0)
   engage()
 }
@@ -196,8 +220,6 @@ function startJump() {
 }
 
 function arrive() {
-  // Reaching a level opens it in the picker for good.
-  unlock(stage + 2)
   enter(stage + 1, battle.score, pilot.lifeState)
   pilot.arrive()
   const card = element('card')
