@@ -267,7 +267,7 @@ window.addEventListener('keydown', event => {
   if (event.altKey || event.metaKey) return
   const key = event.code
   if (event.ctrlKey) {
-    if (mode !== 'flying' || !['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyR', 'KeyJ', 'KeyQ', 'KeyE', 'KeyX', 'KeyC', 'Space'].includes(key)) return
+    if (mode !== 'flying' || !['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyR', 'KeyJ', 'KeyQ', 'KeyE', 'Space'].includes(key)) return
     event.preventDefault()
   }
   if (event.repeat) return
@@ -287,7 +287,7 @@ window.addEventListener('keydown', event => {
     else change(key === 'KeyH' ? 'controls' : 'paused')
     return
   }
-  if (mode === 'ready' && (['Space', 'Enter', 'ShiftLeft', 'ShiftRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyJ', 'KeyQ', 'KeyE', 'KeyX'].includes(key))) {
+  if (mode === 'ready' && (['Space', 'Enter', 'ShiftLeft', 'ShiftRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyJ', 'KeyQ', 'KeyE'].includes(key))) {
     if (document.activeElement instanceof HTMLButtonElement) return
     engage()
   }

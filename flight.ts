@@ -15,8 +15,7 @@ const { clamp, damp } = MathUtils
 const maxSpeed = 165
 /** Top speed under forward thrust alone, before a level's `pace`. */
 const forwardCruise = 135
-/** Top speed backing up under thrust, and sideways or up and down. */
-const reverseCruise = 110
+/** Top speed sideways or up and down. */
 const strafeCruise = 66
 /** How many times harder the engines push when you thrust forward than when you strafe. */
 const forwardPush = 1.6
@@ -127,7 +126,8 @@ export class Input {
   press(key: string, time = performance.now()) {
     if (this.keys.has(key)) return
     this.keys.add(key)
-    if (key === 'KeyC') this.tapDrill()
+    // The touch button: no keyboard key has this code.
+    if (key === 'Drill') this.tapDrill()
     if (key === 'Space') {
       const direction = this.movement()
       this.redirect = { direction: direction.lengthSq() > .01 ? direction : bursts.forward, remaining: .12 }
@@ -462,7 +462,6 @@ export class Flight {
     const wanted = input.movement()
     const { x: horizontal, y: vertical } = wanted
     const thrust = -wanted.z
-    const reverse = !thrust && input.held('KeyX')
     this.pendingX += input.mouseX * .0027
     this.pendingY += input.mouseY * .0027
     input.mouseX = input.mouseY = 0
@@ -504,14 +503,10 @@ export class Flight {
     } else {
       if (boost) this.denied = .28
       const speed = Math.min(this.ceiling, this.velocity.length())
-      const cruise = thrust > 0 ? this.cruise : thrust < 0 ? reverseCruise : strafeCruise
+      const cruise = thrust > 0 ? this.cruise : strafeCruise
       const carry = speed > this.cruise && !this.boosting ? Math.max(this.cruise, speed - delta * 24) : speed
       const acceleration = MathUtils.lerp(132, 105, Math.min(1, speed / strafeCruise)) * (thrust > 0 ? forwardPush : 1)
       if (steering) this.velocity.addScaledVector(wanted, delta * acceleration)
-      if (reverse) {
-        const available = Math.max(0, this.velocity.dot(this.forward) + 17)
-        this.velocity.addScaledVector(this.forward, -Math.min(available, delta * 68))
-      }
       this.velocity.clampLength(0, Math.max(cruise, carry))
       if (this.limber && !this.boosting && Math.abs(horizontal) + Math.abs(vertical) < .1) {
         // It holds its line: let go, and it stops sliding.
@@ -549,7 +544,7 @@ export class Flight {
       this.shake = .14
       this.sound.play('rebound')
     }
-    this.drifting = !this.drilling && !this.braking && !this.boosting && !steering && !reverse && speed > 20
+    this.drifting = !this.drilling && !this.braking && !this.boosting && !steering && speed > 20
     this.speedEffect = damp(this.speedEffect, this.speedFraction, 5, delta)
     this.drive = damp(this.drive, this.boosting || this.drilling ? 1 : this.braking ? 0 : thrust * .55, 9, delta)
     this.cameraLead.lerp(this.velocity, 1 - Math.exp(-delta * 5))
