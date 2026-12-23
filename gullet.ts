@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { Kit, Volley } from './boss'
+import { splay } from './spread'
 import type { Flight } from './flight'
 import { glow, Hull, repairPod, swarm, weathered } from './models'
 import { hauler } from './orbit'
@@ -35,6 +36,8 @@ const drillAdds = 20, ringAdds = 60, crashTakes = .3
  * shot down gives a boost cell back.
  */
 const shotSpeed = 2800, shotLife = .85, shotPity = .011, spidersPerCell = 4
+/** Targets in here are far off, so a volley parts by only this share of its usual angle. */
+const shotTightness = .35
 /** Hits a pipe's valve takes from your guns: a drill does it in one. */
 const valveHits = 3
 /**
@@ -884,17 +887,18 @@ export class Gullet {
   }
 
   /** Your guns, in here. */
-  fire({ fan, size, damage, pierce }: Volley, pilot: Flight) {
+  fire(volley: Volley, pilot: Flight) {
     if (this.state.stage !== 'running') return
     const { camera, forward, rotation } = pilot, aim = camera.position.clone().addScaledVector(forward, 1500), up = new Vector3(0, 1, 0).applyQuaternion(rotation)
+    const { fan, spread, size } = volley, part = splay(spread, fan, up, shotTightness)
     for (let shot = 0; shot < fan; shot++) {
       const from = new Vector3((this.barrel++ % 2 ? 1 : -1) * 4.4, 0, -4).applyQuaternion(rotation).add(pilot.position)
-      const way = aim.clone().sub(from).normalize().applyAxisAngle(up, (shot - (fan - 1) / 2) * .045), body = new THREE.Mesh(streak, streakLook)
+      const way = part(aim.clone().sub(from).normalize(), shot), body = new THREE.Mesh(streak, streakLook)
       body.scale.set(.7 * Math.sqrt(size), .7 * Math.sqrt(size), 90)
       body.position.copy(from)
       body.lookAt(from.clone().add(way))
       this.kit.group.add(body)
-      this.shots.push({ body, way, speed: shotSpeed + this.state.tow, left: shotLife, volley: { fan, size, damage, pierce }, hit: new Set() })
+      this.shots.push({ body, way, speed: shotSpeed + this.state.tow, left: shotLife, volley, hit: new Set() })
     }
   }
 

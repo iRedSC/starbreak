@@ -1,9 +1,10 @@
 import * as THREE from 'three'
 import { glow, Hull } from './models'
+import { fanStep } from './spread'
 
 /**
  * Every ship upgrade, named by the one or two rescued ships that make it.
- * A is rapid fire, B is a spread shot, C is big bullets; two letters mix them, and AA is a continuous laser.
+ * A is rapid fire, B is a spread shot, C is big bullets; two letters mix them, AA is a pulsing laser, and BC is a shotgun.
  */
 export type Upgrade = 'A' | 'B' | 'C' | 'AA' | 'AB' | 'AC' | 'BB' | 'BC' | 'CC'
 
@@ -75,7 +76,7 @@ export function upgradeKit(upgrade: Upgrade): UpgradeKit {
   const radius = upgrade === 'AA' ? .65 : .29 * caliber + .12
   for (const side of [-1, 1]) hull.box(steel, [side * 4.4, .02, -.8], [.5, .47, 1.45])
   const muzzles = mounts.map((across, index): [number, number, number] => {
-    const yaw = mounts.length < 3 ? 0 : (index - (mounts.length - 1) / 2) * .1
+    const yaw = mounts.length < 3 ? 0 : (index - (mounts.length - 1) / 2) * fanStep
     const height = across === 0 ? 1.33 + radius : (Math.abs(across) === 2.2 ? .93 : .48) + radius
     const reach = length - Math.abs(across) * .24
     hull.frame.makeRotationY(yaw).setPosition(across, height, 0)

@@ -16,6 +16,7 @@ export type SoundEvent =
   | 'coil'
   | 'lunge'
   | 'heavy'
+  | 'shotgun'
   | 'tally'
   | 'bank'
   | 'jump'
@@ -210,7 +211,8 @@ function voice(graph: Graph, now: number, level: number) {
 function sustain(graph: Graph, previous: Beam | undefined, laser: boolean): Beam {
   const { context, effects, noise } = graph;
   const now = context.currentTime;
-  const release = now + (laser ? 0.21 : 1.08);
+  // The laser's sound dies between its pulses; the tractor's hum runs on from one call to the next.
+  const release = now + (laser ? 0.065 : 1.08);
   const fade = laser ? 0.024 : 0.065;
   let beam = previous;
   if (!beam || now >= beam.release) {
@@ -344,6 +346,12 @@ export class Sound {
         tone(154 * pitch, 43, 0.34, 0.25, { sweep: 0.065, type: 'sine' });
         tone(119, 72, 0.16, 0.092, { delay: 0.036, fm: 271 * pitch });
         burst(1200, 130, 0.32, 0.26, { delay: 0.02 });
+        break;
+      case 'shotgun':
+        burst(5200, 520, 0.09, 0.42);
+        tone(128 * pitch, 36, 0.38, 0.3, { sweep: 0.05, type: 'sine' });
+        burst(1500, 110, 0.4, 0.34, { delay: 0.014 });
+        burst(2600, 1500, 0.045, 0.09, { delay: 0.36, resonance: 2.2 });
         break;
       case 'hit':
         burst(4800, 1700, 0.037, 0.25, { resonance: 2.3 });

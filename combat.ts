@@ -18,6 +18,7 @@ import { Rockets } from './rockets'
 import { hauler } from './orbit'
 import { Snares } from './snare'
 import type { Upgrade } from './upgrades'
+import { fanStep, splay, type Spread } from './spread'
 import type { Level } from './levels'
 
 const { Vector3 } = THREE
@@ -57,41 +58,38 @@ const boltRange = 620
  * (about 1.1x for one rescued ship, 1.2x for two, against the target each suits best) and
  * mostly a different way of fighting, so every gain here is paid for somewhere else.
  *
- * `rate` multiplies fire rate, `fan` is how many shots leave at once, `size` scales the shot and
+ * `rate` multiplies fire rate, `fan` is how many shots leave at once and `spread` how they part, `size` scales the shot and
  * how easily it connects, `damage` is hits per shot, a piercing shot carries on through anything
- * it kills, `speed` is how fast shots fly, `range` how far, and `jitter` is random scatter in radians.
+ * it kills, `speed` is how fast shots fly, `range` how far, `jitter` is random scatter in radians,
+ * and `seek` is how fast a shot bends toward a bug near its line, in radians per second.
  */
-type Gun = { rate: number, fan: number, size: number, damage: number, pierce: boolean, speed: number, range: number, jitter: number }
-const plain: Gun = { rate: 1, fan: 1, size: 1, damage: 1, pierce: false, speed: 355, range: boltRange, jitter: 0 }
+type Gun = { rate: number, fan: number, spread: Spread, size: number, damage: number, pierce: boolean, speed: number, range: number, jitter: number, seek: number }
+const plain: Gun = { rate: 1, fan: 1, spread: { shape: 'fan', step: fanStep }, size: 1, damage: 1, pierce: false, speed: 355, range: boltRange, jitter: 0, seek: 0 }
 /** Every upgrade but AA is a cannon; mixes combine what their two halves do. AA is the laser. */
 const guns: Record<Exclude<Upgrade, 'AA'>, Gun> = {
-  // A stream: a quarter faster, but it scatters and falls short, so it wants you close.
-  A: { ...plain, rate: 1.25, jitter: .02, range: 430 },
-  // A fan: covers a crowd, but only one shot in three lands on a single bug and it fires slower.
+  // A stream: fires a quarter faster and its shots fly half as fast again, but it scatters and falls short, so it wants you close.
+  A: { ...plain, rate: 1.25, speed: 530, jitter: .02, range: 430 },
+  // A wide fan: covers a crowd, but only one shot in three lands on a single bug and it fires slower.
   B: { ...plain, rate: .65, fan: 3 },
   // Slugs: two hits each and forgiving to aim, but slow to fire, slow to arrive, and wasted on one-hit bugs.
   C: { ...plain, rate: .55, size: 2.2, damage: 2, speed: 250 },
-  AB: { ...plain, rate: .85, fan: 3, jitter: .02, range: 430 },
-  AC: { ...plain, rate: .62, size: 2.2, damage: 2, speed: 250, jitter: .012, range: 430 },
+  AB: { ...plain, rate: .85, fan: 3, speed: 530, jitter: .02, range: 430 },
+  AC: { ...plain, rate: .62, size: 2.2, damage: 2, speed: 375, jitter: .012, range: 430 },
   BB: { ...plain, rate: .65, fan: 5 },
-  BC: { ...plain, rate: .45, fan: 3, size: 2.2, damage: 2, speed: 250 },
-  CC: { ...plain, rate: .4, size: 3.4, damage: 3, pierce: true, speed: 220 },
+  // A shotgun: every pellet lands up close, few do far off, and none carry past its short range.
+  BC: { ...plain, rate: .35, fan: 7, spread: { shape: 'cone', angle: .085 }, size: 1.3, speed: 430, range: 300 },
+  // A siege shell: slow, but it goes on through what it kills and leans toward whatever it would just miss.
+  CC: { ...plain, rate: .4, size: 3.4, damage: 3, pierce: true, speed: 220, seek: .22 },
 }
-/** Radians between neighbouring shots of a fan. */
-const fanStep = .1
+/** A seeking shot only bends toward bugs within this many radians of where it is already going. */
+const seekCone = .25
 const rescues = { A: 'rescueA', B: 'rescueB', C: 'rescueC' } as const
 /** Hits a drill does to a boss, which it cannot kill outright. */
 const drillOnBoss = 4
 /** Score for tearing a piece off a boss, such as a spider's leg, before the chain multiplier. */
 const pieceWorth = 1500
-/**
- * The laser has to dwell. It lands its first hit only after this long on one bug, then each further
- * hit on that same bug comes sooner, down to a floor. Sweeping it across a swarm does nothing;
- * holding it on one tough bug beats the plain gun.
- */
-const laserFirst = .3
-const laserFaster = .6
-const laserFloor = .16
+/** Seconds between the laser's pulses. Each one hits whatever the beam is on at that moment, with no warming up. */
+const laserGap = .16
 const laserRange = 520
 const lance = new THREE.Group()
 const tracer = new THREE.Group()
@@ -160,11 +158,8 @@ export class Combat {
   private repairMeter = 0
   private lance = lance.clone()
   private scorch = glow(this.group, 0x9ff6ff, 15, [0, 0, 0])
-  /** The bug the laser is dwelling on, how long since its last hit there, and how long the next hit takes. */
-  private laserTarget: Raider | null = null
-  private laserCharge = 0
-  private laserNeed = laserFirst
-  private laserHum = 0
+  /** Seconds until the laser may pulse again. It runs on with the trigger up, so tapping never beats holding. */
+  private laserWait = 0
   private shotDelay = 0
   private trackingHeld = false
   private chainTime = 0
@@ -282,17 +277,20 @@ export class Combat {
   private shoot(gun: Gun) {
     const { camera, forward, model, muzzles, rotation } = this.pilot
     this.shotDelay = (.255 - this.pilot.speedFraction * .063) / gun.rate
-    this.sound.play(gun.size > 1 ? 'heavy' : 'shoot')
+    if (gun.spread.shape === 'cone') {
+      this.sound.play('shotgun')
+      this.pilot.impact(.4)
+    } else this.sound.play(gun.size > 1 ? 'heavy' : 'shoot')
     if (this.boss?.gunnery) return this.boss.fire(gun, this.pilot)
     const aim = camera.position.clone().addScaledVector(forward, this.obstacles.distance(camera.position, forward, 240))
     const up = new Vector3(0, 1, 0).applyQuaternion(rotation)
     // Each volley takes the next `fan` muzzles in the order the ship lists them, left to right: with as many
     // barrels as shots in a fan, every shot leaves the barrel that points its way.
     const first = this.cannon++ * gun.fan
+    const part = splay(gun.spread, gun.fan, up)
     for (let shot = 0; shot < gun.fan; shot++) {
       const source = model.ship.localToWorld(muzzles[(first + shot) % muzzles.length].clone())
-      // A fan spreads left and right of where you are aiming; its middle shot goes straight there.
-      const heading = aim.clone().sub(source).normalize().applyAxisAngle(up, (shot - (gun.fan - 1) / 2) * fanStep)
+      const heading = part(aim.clone().sub(source).normalize(), shot)
       if (gun.jitter) heading.add(new Vector3().randomDirection().multiplyScalar(gun.jitter * Math.random())).normalize()
       const mesh = tracer.clone()
       mesh.position.copy(source)
@@ -355,15 +353,18 @@ export class Combat {
   }
 
   /**
-   * The AA weapon: a continuous beam. It hits where you point with no travel time, but it must
-   * stay on one bug to hurt it, and hurts it faster the longer it stays.
+   * The AA weapon: a beam that hits where you point with no travel time, in rapid pulses. It swells and
+   * sounds with each pulse, which is exactly when it hurts what it is on.
    */
   private beam(firing: boolean, delta: number) {
     this.lance.visible = this.scorch.visible = firing
-    this.laserHum -= delta
-    if (!firing) {
-      this.laserTarget = null
-      return
+    // Never further behind than this frame, so time spent not firing is not saved up as extra pulses.
+    this.laserWait = Math.max(-delta, this.laserWait - delta)
+    if (!firing) return
+    const pulsing = this.laserWait <= 0
+    if (pulsing) {
+      this.laserWait += laserGap
+      this.sound.play('laser')
     }
     const { camera, forward, model, muzzles } = this.pilot
     const source = model.ship.localToWorld(muzzles[0].clone())
@@ -374,39 +375,53 @@ export class Combat {
     const { target = null, reach } = this.firstHit(path, open)
     // The beam bursts any seeker pod it crosses and carries on.
     while (this.shootDown(path, reach, 2) !== null) this.hit = 1
-    if (target !== this.laserTarget) {
-      this.laserTarget = target
-      this.laserCharge = 0
-      this.laserNeed = laserFirst
-    }
     // The beam mesh trails back from its far end to the emitter.
     const end = path.at(reach, this.contact)
     this.lance.position.copy(end)
     this.lance.lookAt(end.clone().add(path.direction))
-    // How wound-up the beam is on this bug: it thickens as its hits come faster, and the burn swells until each one lands.
-    const wound = target ? (laserFirst - this.laserNeed) / (laserFirst - laserFloor) : 0
-    const flicker = 1 + .12 * Math.sin(this.elapsed * 90)
-    this.lance.scale.set(flicker * (.7 + wound * 1.1), flicker * (.7 + wound * 1.1), reach)
+    // Full at the pulse, then thinning to a thread before the next.
+    const swell = THREE.MathUtils.clamp(this.laserWait / laserGap, 0, 1) ** 2
+    this.lance.scale.set(.35 + swell * 1.5, .35 + swell * 1.5, reach)
     this.scorch.position.copy(end)
-    this.scorch.scale.setScalar(target ? 7 + 16 * this.laserCharge / this.laserNeed : reach < laserRange ? 7 : 0)
-    if (this.laserHum <= 0) {
-      this.laserHum = .16
-      this.sound.play('laser')
-    }
+    this.scorch.scale.setScalar(target ? 7 + 16 * swell : reach < laserRange ? 7 : 0)
     if (!target) {
       if (reach < laserRange && Math.random() < delta * 40) this.effects.spray(end, 2, .4)
       return
     }
-    this.laserCharge += delta
-    if (this.laserCharge < this.laserNeed) return
-    this.laserCharge = 0
-    this.laserNeed = Math.max(laserFloor, this.laserNeed * laserFaster)
-    if (this.strike(target, end.clone())) this.laserTarget = null
+    if (pulsing) this.strike(target, end.clone())
+  }
+
+  /**
+   * Bends a seeking shot a little toward the bug nearest its line. A shot already on course for something is left alone, so
+   * it never leaves what you aimed at for something else.
+   */
+  private seek(shot: Shot, delta: number) {
+    const { path, gun, mesh } = shot
+    const left = gun.range - shot.traveled
+    if (!gun.seek || this.firstHit(path, shot.limit - shot.traveled, (gun.size - 1) * 2.5, shot.spent).target) return
+    let nearest = seekCone, chosen: THREE.Vector3 | null = null
+    for (const enemy of this.enemies) {
+      if (enemy.shielded || enemy.intangible || shot.spent.has(enemy)) continue
+      const toward = enemy.position.clone().sub(path.origin)
+      const distance = toward.length()
+      const angle = toward.normalize().angleTo(path.direction)
+      if (distance > left || angle >= nearest || this.obstacles.distance(path.origin, toward, distance) < distance - 2) continue
+      nearest = angle
+      chosen = toward
+    }
+    if (!chosen || nearest < .0001) return
+    const axis = new Vector3().crossVectors(path.direction, chosen).normalize()
+    path.direction.applyAxisAngle(axis, Math.min(nearest, gun.seek * delta)).normalize()
+    mesh.lookAt(path.origin.clone().add(path.direction))
+    // It flies a new line now, so what it will run into has changed too.
+    const open = this.obstacles.distance(path.origin, path.direction, left)
+    shot.limit = open < left ? shot.traveled + open : gun.range
   }
 
   private advanceShots(delta: number) {
     for (let index = this.shots.length - 1; index >= 0; index--) {
       const shot = this.shots[index]
+      this.seek(shot, delta)
       const { mesh, path, limit, gun } = shot
       const struck = this.firstHit(path, Math.min(gun.speed * delta, limit - shot.traveled), (gun.size - 1) * 2.5, shot.spent)
       // A seeker pod in the way is shot down, and stops the shot unless it pierces.
@@ -424,7 +439,8 @@ export class Combat {
       shot.traveled += distance
       path.origin.addScaledVector(path.direction, distance)
       mesh.position.copy(path.origin)
-      mesh.scale.z = Math.min(1, shot.traveled / 12)
+      // Faster shots draw longer streaks.
+      mesh.scale.z = Math.min(Math.max(1, gun.speed / plain.speed), shot.traveled / 12)
       if (pod !== null) {
         this.hit = 1
         if (gun.pierce) continue

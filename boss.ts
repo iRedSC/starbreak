@@ -8,6 +8,7 @@ import type { Raider } from './swarm'
 import type { Snares } from './snare'
 import type { Sound } from './sound'
 import type { Barrage } from './volley'
+import type { Spread } from './spread'
 import type { Wreckage } from './wreckage'
 
 const { Vector3 } = THREE
@@ -54,8 +55,8 @@ export const blastAt = (chain: number) => blastReach * Math.min(blastMost, 1 + b
 /** What a slam does around an orb: bugs inside `hurt` take a hit, and shots inside `clear` are erased. */
 export type Shock = { center: THREE.Vector3, hurt: number, clear: number }
 
-/** One pull of the trigger: how many shots leave at once, how big each is, how many hits it is worth, and whether it goes on through what it kills. */
-export type Volley = { fan: number, size: number, damage: number, pierce: boolean }
+/** One pull of the trigger: how many shots leave at once, how they part, how big each is, how many hits it is worth, and whether it goes on through what it kills. */
+export type Volley = { fan: number, spread: Spread, size: number, damage: number, pierce: boolean }
 
 /** What every boss offers the fight around her, whoever she is. */
 export interface Conductor {

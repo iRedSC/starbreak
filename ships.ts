@@ -16,7 +16,7 @@ const specs: Record<Ship, Spec> = {
   BB: { name: 'Wide spread', held: ['B', 'B'] },
   CC: { name: 'Siege gun', held: ['C', 'C'] },
   AC: { name: 'Rapid heavy', held: ['A', 'C'] },
-  BC: { name: 'Heavy spread', held: ['B', 'C'] },
+  BC: { name: 'Shotgun', held: ['B', 'C'] },
 }
 
 /** Every ship, in the order the picker shows them. */
